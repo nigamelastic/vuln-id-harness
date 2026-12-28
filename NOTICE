@@ -1,0 +1,22 @@
+vuln-id-harness (vidh)
+Copyright 2026 Kshitij Nigam (nigamelastic)
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party and source attribution
+----------------------------------
+
+- Pattern cards under `src/vidh/seed/patterns/cards/` and replay fixture metadata are
+  adapted from the `cve-hunt-tracker` workspace by Kshitij Nigam
+  (https://github.com/nigamelastic/cve-hunt-tracker), snapshot 2026-12-28.
+  Headings/frontmatter were adapted to the pattern-card schema; attribution is retained
+  in each card's `source` field and References section.
+
+- Architectural inspiration (ideas only; no source code copied): Decepticon by
+  BitterSecurity (https://github.com/BitterSecurity/Decepticon), licensed under
+  Apache-2.0. Concepts referenced: fresh-context specialist roles, durable FIND-*.md
+  findings, independent verifier/reporter split, methodology skills (counterevidence,
+  fix verification, attack chaining, severity calibration).
+
+Runtime dependencies (installed separately, not vendored):
+- pydantic (MIT), PyYAML (MIT), typer (MIT), pytest (MIT), ruff (MIT), pytest-timeout (MIT).

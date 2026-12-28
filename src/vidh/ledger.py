@@ -1,0 +1,276 @@
+"""SQLite ledger (projection of state) + append-only event log."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from .journal import append_journal
+from .schemas import CardOutcome, ChainRecord, FindingMeta, Intake
+from .textutil import now_iso
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS targets (
+  repo TEXT PRIMARY KEY,
+  slug TEXT UNIQUE,
+  url TEXT,
+  disclosure_channel TEXT,
+  contact TEXT,
+  policy_url TEXT,
+  cvss_version TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS audits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo TEXT,
+  audit_commit TEXT,
+  latest_tag TEXT,
+  status TEXT,
+  started_at TEXT,
+  finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS findings (
+  id TEXT PRIMARY KEY,
+  repo TEXT,
+  audit_id INTEGER,
+  status TEXT,
+  class TEXT,
+  component TEXT,
+  confidence TEXT,
+  cvss TEXT,
+  file_path TEXT,
+  created_at TEXT,
+  updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS gate_verdicts (
+  finding_id TEXT,
+  gate TEXT,
+  verdict TEXT,
+  evidence TEXT,
+  recorded_at TEXT,
+  PRIMARY KEY (finding_id, gate)
+);
+CREATE TABLE IF NOT EXISTS card_outcomes (
+  audit_id INTEGER,
+  card_id TEXT,
+  result TEXT,
+  reason TEXT,
+  surfaces_json TEXT,
+  variants_json TEXT,
+  PRIMARY KEY (audit_id, card_id)
+);
+CREATE TABLE IF NOT EXISTS chains (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo TEXT,
+  finding_ids_json TEXT,
+  links_json TEXT,
+  end_state_impact TEXT,
+  combined_cvss TEXT,
+  verified INTEGER,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT,
+  actor TEXT,
+  action TEXT,
+  repo TEXT,
+  ref TEXT,
+  detail_json TEXT
+);
+"""
+
+
+def connect(db_path: Path | str) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db(db_path: Path | str) -> None:
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    with connect(db_path) as conn:
+        conn.executescript(SCHEMA_SQL)
+        conn.commit()
+
+
+def upsert_target(conn: sqlite3.Connection, intake: Intake, slug: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO targets (repo, slug, url, disclosure_channel, contact, policy_url, cvss_version, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(repo) DO UPDATE SET
+          slug=excluded.slug, url=excluded.url, disclosure_channel=excluded.disclosure_channel,
+          contact=excluded.contact, policy_url=excluded.policy_url, cvss_version=excluded.cvss_version
+        """,
+        (
+            intake.target.repo,
+            slug,
+            intake.target.url,
+            intake.disclosure.channel,
+            intake.disclosure.contact,
+            intake.disclosure.policy_url,
+            intake.disclosure.cvss_version,
+            now_iso(),
+        ),
+    )
+    conn.commit()
+
+
+def create_audit(conn: sqlite3.Connection, repo: str, audit_commit: str, latest_tag: str) -> int:
+    cur = conn.execute(
+        "INSERT INTO audits (repo, audit_commit, latest_tag, status, started_at) VALUES (?, ?, ?, ?, ?)",
+        (repo, audit_commit, latest_tag, "running", now_iso()),
+    )
+    conn.commit()
+    return int(cur.lastrowid)
+
+
+def current_audit(conn: sqlite3.Connection, repo: str) -> sqlite3.Row | None:
+    row = conn.execute("SELECT * FROM audits WHERE repo=? ORDER BY id DESC LIMIT 1", (repo,)).fetchone()
+    return row
+
+
+def set_audit_status(conn: sqlite3.Connection, repo: str, status: str) -> None:
+    audit = current_audit(conn, repo)
+    if not audit:
+        return
+    finished = now_iso() if status == "complete" else None
+    conn.execute("UPDATE audits SET status=?, finished_at=? WHERE id=?", (status, finished, audit["id"]))
+    conn.commit()
+
+
+def upsert_card_outcome(conn: sqlite3.Connection, audit_id: int, outcome: CardOutcome) -> None:
+    conn.execute(
+        """
+        INSERT INTO card_outcomes (audit_id, card_id, result, reason, surfaces_json, variants_json)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(audit_id, card_id) DO UPDATE SET
+          result=excluded.result, reason=excluded.reason,
+          surfaces_json=excluded.surfaces_json, variants_json=excluded.variants_json
+        """,
+        (
+            audit_id,
+            outcome.card,
+            outcome.result or "",
+            outcome.reason,
+            json.dumps(outcome.surfaces),
+            json.dumps(outcome.variants),
+        ),
+    )
+    conn.commit()
+
+
+def upsert_finding(
+    conn: sqlite3.Connection, repo: str, audit_id: int | None, meta: FindingMeta, file_path: str
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO findings
+          (id, repo, audit_id, status, class, component, confidence, cvss, file_path, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          repo=excluded.repo, audit_id=excluded.audit_id, status=excluded.status, class=excluded.class,
+          component=excluded.component, confidence=excluded.confidence, cvss=excluded.cvss,
+          file_path=excluded.file_path, updated_at=excluded.updated_at
+        """,
+        (
+            meta.id,
+            repo,
+            audit_id,
+            meta.status,
+            meta.cls,
+            meta.component,
+            meta.confidence,
+            meta.cvss,
+            file_path,
+            meta.created_at or now_iso(),
+            meta.updated_at or now_iso(),
+        ),
+    )
+    conn.commit()
+
+
+def record_gates(
+    conn: sqlite3.Connection, finding_id: str, gates: dict[str, str | None], evidence: dict[str, str]
+) -> None:
+    ts = now_iso()
+    for gate, verdict in gates.items():
+        conn.execute(
+            """
+            INSERT INTO gate_verdicts (finding_id, gate, verdict, evidence, recorded_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(finding_id, gate) DO UPDATE SET
+              verdict=excluded.verdict, evidence=excluded.evidence, recorded_at=excluded.recorded_at
+            """,
+            (finding_id, gate, verdict or "", evidence.get(gate, ""), ts),
+        )
+    conn.commit()
+
+
+def add_chain(conn: sqlite3.Connection, record: ChainRecord) -> int:
+    cur = conn.execute(
+        """
+        INSERT INTO chains (repo, finding_ids_json, links_json, end_state_impact, combined_cvss, verified, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            record.target,
+            json.dumps(record.finding_ids),
+            json.dumps([link.model_dump() for link in record.links]),
+            record.end_state_impact,
+            record.combined_cvss,
+            1 if record.verified else 0,
+            now_iso(),
+        ),
+    )
+    conn.commit()
+    return int(cur.lastrowid)
+
+
+def list_chains(conn: sqlite3.Connection, repo: str) -> list[sqlite3.Row]:
+    return list(conn.execute("SELECT * FROM chains WHERE repo=? ORDER BY id", (repo,)).fetchall())
+
+
+def add_event(
+    conn: sqlite3.Connection,
+    *,
+    actor: str,
+    action: str,
+    repo: str = "-",
+    ref: str = "-",
+    detail: dict[str, Any] | str = "",
+) -> None:
+    detail_json = detail if isinstance(detail, str) else json.dumps(detail, sort_keys=True, default=str)
+    conn.execute(
+        "INSERT INTO events (ts, actor, action, repo, ref, detail_json) VALUES (?, ?, ?, ?, ?, ?)",
+        (now_iso(), actor, action, repo, ref, detail_json),
+    )
+    conn.commit()
+
+
+def list_findings(conn: sqlite3.Connection, repo: str) -> list[sqlite3.Row]:
+    return list(conn.execute("SELECT * FROM findings WHERE repo=? ORDER BY id", (repo,)).fetchall())
+
+
+def list_events(conn: sqlite3.Connection, repo: str) -> list[sqlite3.Row]:
+    return list(conn.execute("SELECT * FROM events WHERE repo=? ORDER BY id", (repo,)).fetchall())
+
+
+def record_audit_event(
+    root: Path,
+    conn: sqlite3.Connection,
+    *,
+    actor: str,
+    action: str,
+    repo: str,
+    ref: str,
+    detail: str = "",
+    journal_path: Path | None = None,
+) -> None:
+    """Journal to the target (or global) markdown journal and to the SQLite events table."""
+    add_event(conn, actor=actor, action=action, repo=repo, ref=ref, detail=detail)
+    jpath = journal_path or (Path(root) / "journal.md")
+    append_journal(jpath, actor=actor, action=action, target=repo, ref=ref, detail=detail)

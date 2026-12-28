@@ -1,0 +1,72 @@
+diff --git a/internal/agent/component/scored_switch_http.go b/internal/agent/component/scored_switch_http.go
+index a2d0196a..4d4a7eb4 100644
+--- a/internal/agent/component/scored_switch_http.go
++++ b/internal/agent/component/scored_switch_http.go
+@@ -22,12 +22,17 @@ import (
+ 	"fmt"
+ 	"io"
+ 	"net/http"
++	"net/url"
+ 	"time"
+-)
+ 
+-const scoringResponseLimit = 8 << 20
++	"ragflow/internal/common"
++	"ragflow/internal/utility"
++)
+ 
+-var scoringHTTPClient = &http.Client{Timeout: 120 * time.Second}
++const (
++	scoringResponseLimit   = 8 << 20
++	scoringRequestTimeout  = 120 * time.Second
++)
+ 
+ type scoringPoster interface {
+ 	Post(ctx context.Context, call scoringCall) (body []byte, status int, err error)
+@@ -36,6 +41,23 @@ type scoringPoster interface {
+ type httpScoringPoster struct{}
+ 
+ func (httpScoringPoster) Post(ctx context.Context, call scoringCall) ([]byte, int, error) {
++	endpoint, err := url.Parse(call.Endpoint)
++	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
++		return nil, 0, fmt.Errorf("scoring endpoint must be http or https")
++	}
++	// The endpoint is resolved from canvas-author parameters (a node may name
++	// base_url/api_key/driver directly). Validate it with the same strict SSRF
++	// guard every model driver uses and dial the validated IP, so the request
++	// cannot reach loopback/RFC1918/metadata or be rebound after validation.
++	hostname, resolvedIP, err := common.AssertURLSafeWithContext(ctx, call.Endpoint)
++	if err != nil {
++		return nil, 0, err
++	}
++	client := utility.PinnedHTTPClient(hostname, resolvedIP, scoringRequestTimeout)
++	client.CheckRedirect = func(*http.Request, []*http.Request) error {
++		return http.ErrUseLastResponse
++	}
++
+ 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, call.Endpoint, bytes.NewReader(call.Body))
+ 	if err != nil {
+ 		return nil, 0, err
+@@ -48,7 +70,7 @@ func (httpScoringPoster) Post(ctx context.Context, call scoringCall) ([]byte, in
+ 	for key, value := range call.Headers {
+ 		req.Header.Set(key, value)
+ 	}
+-	resp, err := scoringHTTPClient.Do(req)
++	resp, err := client.Do(req)
+ 	if err != nil {
+ 		return nil, 0, err
+ 	}
+diff --git a/internal/agent/component/scored_switch_test.go b/internal/agent/component/scored_switch_test.go
+index 9027f5c6..55ce18ae 100644
+--- a/internal/agent/component/scored_switch_test.go
++++ b/internal/agent/component/scored_switch_test.go
+@@ -557,6 +557,9 @@ func TestScoredSwitchInvokeAssetImage(t *testing.T) {
+ }
+ 
+ func TestHTTPPosterSendsJSON(t *testing.T) {
++	// The poster now applies the strict SSRF guard to every endpoint; this
++	// loopback httptest server is the operator opt-in the guard documents.
++	t.Setenv("ALLOW_ANY_HOST", "1")
+ 	var gotAuth, gotType string
+ 	var gotBody []byte
+ 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

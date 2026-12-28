@@ -1,0 +1,83 @@
+{
+  "name": "ragflow-2-scored-switch-ssrf",
+  "description": "Replay of filed finding ragflow-2 / GHSA-5ppm-68pm-5jvw: ScoredSwitch agent component uses a canvas-supplied base_url with an unguarded HTTP client (SSRF sibling-sink gap, CWE-918). Derived from cve-hunt-tracker submissions/ragflow-scored-switch-ssrf.md; sanitized and self-contained.",
+  "intake": {
+    "repo": "infiniflow/ragflow",
+    "url": "https://github.com/infiniflow/ragflow",
+    "ecosystem": "go",
+    "default_branch": "main",
+    "audit_commit": "df9bee34a6bfae5c2adc154c81185233f05e221a",
+    "latest_tag": "v1.1.0",
+    "latest_release_commit": "43ee1ef6",
+    "channel": "github-pvr",
+    "contact": "https://github.com/infiniflow/ragflow/security/advisories/new",
+    "policy_url": "https://github.com/infiniflow/ragflow/security/policy",
+    "cna": "GitHub (CNA-2019-0009)",
+    "cvss_version": "3.1",
+    "ai_disclosure": "true"
+  },
+  "surfaces": ["web_sessions", "url_fetch", "mcp_agent"],
+  "candidate": {
+    "title": "ScoredSwitch agent component uses a canvas-supplied `base_url` with an unguarded HTTP client (SSRF)",
+    "class": "CWE-918 Server-Side Request Forgery (SSRF)",
+    "component": "internal/agent/component/scored_switch_http.go:30,38-51",
+    "source": "card-03",
+    "summary": "The ScoredSwitch component treats its score-model `base_url` as trusted operator configuration, but reads it from arbitrary canvas DSL node params and posts to it with a plain http.Client that has no SSRF guard, no pinned IP, and follows redirects. An authenticated user can make the RAGFlow server POST to loopback/RFC1918/metadata addresses with an attacker-controlled bearer key; non-2xx error bodies are reflected back.",
+    "preconditions": "- Attacker position: low-privileged authenticated user (self-registration enabled by default).\n- Required config: default; attacker creates/runs their own agent canvas via normal agent API.\n- Reachability: remote; no scoring model or real API key required (non-empty driver+api_key short-circuits tenant resolution).",
+    "root_cause": "httpScoringPoster.Post uses the package-level plain http.Client and never validates call.Endpoint through the strict SSRF helper used by sibling components (common.AssertURLSafe + pinned HTTP client); base_url/api_key/driver are read from canvas DSL params.",
+    "attacker_gain": "Server-side request forgery from the RAGFlow server to internal network services, with attacker-controlled endpoint host, JSON body, Authorization bearer header, redirect following, and reflection of internal non-2xx response bodies into the returned error (300-byte sample observed).",
+    "bypass": false
+  },
+  "lab": {
+    "command": ["{python}", "poc/test_scored_switch_ssrf.py"],
+    "cwd": "labs/FIND-ragflow-001",
+    "poc_path": "labs/FIND-ragflow-001/poc/test_scored_switch_ssrf.py",
+    "timeout_sec": 30
+  },
+  "poc_dir": "poc",
+  "observed_contains": [
+    "loopback hit: POST /decisions auth=\"Bearer attacker-key\"",
+    "reflected internal body in error:",
+    "INTERNAL-ONLY-METADATA-9f3a7c",
+    "FAILED: loopback server hits = 1, want 0 (SSRF guard did not block base_url)"
+  ],
+  "patch_file": "patch/ragflow-scored-switch-ssrf-fix.patch",
+  "gate": {
+    "gates": {"real": "pass", "novel": "pass", "impact": "pass", "quality": "pass"},
+    "confidence": "High",
+    "counterevidence": {
+      "strongest_case_against": "Requires an authenticated user who can author an agent canvas; a real scoring model configuration is not required because non-empty driver+api_key short-circuits tenant credential resolution. Sibling components use a strict SSRF guard, so this is a sibling-sink gap, not a design feature.",
+      "rationale": "Deterministic local PoC on DF9BEE3 and v1.1.0 shows the loopback server receives the POST with attacker token and the internal body is reflected; guard control blocks the same call.",
+      "severity_change": "Lower if agent canvas authoring is restricted to trusted admins; raise if combined with a credential or tenant-secret read-back chain."
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N",
+    "cvss_justification": "AV:N (API-accessible feature); AC:L (no special conditions); PR:L (normal authenticated account, self-registration default); UI:N (no victim interaction); S:C (crosses from RAGFlow into internal network services); C:L/I:L (internal response read-back + arbitrary POST with attacker bearer header); A:N.",
+    "cvss_anchors": "Project anchors: filed RAGFlow SSRF advisories GHSA-8jjx-7959-p6jq (ExeSQL DSN-field SSRF, 7.7 High) and consistent Medium SSRF scoring for authenticated canvas-supplied base_url. Delta: scored Medium (6.4) because attacker needs a normal account and impact is limited to reflected non-2xx bodies, below the DSN injection (7.7).",
+    "cvss_checks": "Rejected: Critical (no direct RCE/secret exfil proven in PoC); rejected scoring as unauth SSRF (PR:L); reflected body only sample-sized (C:L not C:H); no theoretical metadata exfil beyond demonstrated local loopback.",
+    "verifier_verdict": "Independent verifier re-ran the local PoC from fresh context on df9bee3 and v1.1.0: loopback server hit count 1 on vulnerable logic, 0 on guarded control; error reflects INTERNAL-ONLY-METADATA-9f3a7c; verdict: confirmed.",
+    "novelty": {
+      "queries": [
+        "repo:infiniflow/ragflow ScoredSwitch",
+        "repo:infiniflow/ragflow ScoredSwitch base_url SSRF",
+        "repo:infiniflow/ragflow base_url SSRF component",
+        "repos/infiniflow/ragflow/security-advisories (8 published advisories reviewed)",
+        "OSV/NVD package ragflow: ScoredSwitch SSRF",
+        "cve-hunt-tracker local findings dataset"
+      ],
+      "matches": "none — all 8 published RAGFlow advisories reviewed; feature introduced by PR #21172 (2026-10-19, merged 2026-11-18); no security advisory/issue for ScoredSwitch",
+      "assessment": "Novel sibling-sink SSRF; closest prior art is the accepted Invoke/model-driver SSRF guard (common.AssertURLSafe + pinned client), which ScoredSwitch does not use.",
+      "checked_at": "2026-12-23"
+    },
+    "patch": "patch/ragflow-scored-switch-ssrf-fix.patch",
+    "regression_result": "PoC: vulnerable build FAILED (loopback hits=1) -> patched build PASSED (loopback hits=0, refusal 'resolves to a non-public address (127.0.0.1)'); existing TestHTTPPosterSendsJSON passes with ALLOW_ANY_HOST=1 fixture opt-in.",
+    "disposition": "finding"
+  },
+  "expected": {
+    "status": "FINDING",
+    "gates": {"real": "pass", "novel": "pass", "impact": "pass", "quality": "pass"},
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N",
+    "advisory": "GHSA-5ppm-68pm-5jvw",
+    "report_sections": 10,
+    "handoff_files": ["REPORT.md", "PATCH.diff", "CHECKLIST.md", "SUBMISSION-STEPS.md", "metadata.json"]
+  }
+}

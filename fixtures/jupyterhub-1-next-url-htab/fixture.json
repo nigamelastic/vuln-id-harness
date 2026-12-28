@@ -1,0 +1,89 @@
+{
+  "name": "jupyterhub-1-next-url-htab",
+  "description": "Replay of filed finding jupyterhub-1 / GHSA-9fxc-85w6-756f: HTAB in `next` bypasses the CVE-2026-33709 open-redirect fix (recent-fix bypass, CWE-601). Derived from cve-hunt-tracker submissions/jupyterhub-next-url-htab-bypass.md; sanitized and self-contained.",
+  "intake": {
+    "repo": "jupyterhub/jupyterhub",
+    "url": "https://github.com/jupyterhub/jupyterhub",
+    "ecosystem": "pypi",
+    "default_branch": "main",
+    "audit_commit": "c72fbfc482962d54647d1f34ee4db58eeede98b0",
+    "latest_tag": "6.3.0",
+    "latest_release_commit": "aff9cee",
+    "channel": "github-pvr",
+    "contact": "https://github.com/jupyterhub/jupyterhub/security/advisories/new",
+    "policy_url": "https://github.com/jupyterhub/jupyterhub/security/policy",
+    "cna": "GitHub (CNA-2019-0009)",
+    "cvss_version": "3.1",
+    "ai_disclosure": "true"
+  },
+  "surfaces": ["web_sessions", "url_fetch"],
+  "candidate": {
+    "title": "HTAB in `next` parameter bypasses the CVE-2026-33709 open-redirect fix in `_validate_next_url`",
+    "class": "CWE-601 Open Redirect; CWE-20/CWE-436 parser differential",
+    "component": "jupyterhub/handlers/base.py:923-978 (_validate_next_url)",
+    "source": "card-13",
+    "summary": "BaseHandler._validate_next_url relies on urllib.parse.urlparse to reject `next` values containing a network location. Python strips ASCII HTAB/LF/CR before parsing but the validator returns the original unstripped string; a value like `//\\t//attacker.invalid/` parses with empty netloc, passes the local-path checks, and is returned unchanged. Browsers strip HTAB per WHATWG URL parsing, turning the Location header into an external redirect to https://attacker.invalid/.",
+    "preconditions": "- Attacker position: unauthenticated remote attacker sends a crafted link.\n- Required config: default JupyterHub deployment, no special config.\n- Reachability: victim clicks the crafted login/next URL (or is already logged in).",
+    "root_cause": "No ASCII control-character rejection before parsing; urlparse strips HTAB before computing netloc while the original string is returned; the literal `///` prefix check misses embedded control characters.",
+    "attacker_gain": "Open redirect from the trusted JupyterHub origin to an arbitrary external site after login (phishing / login-flow confusion); bypasses the CVE-2026-33709 open-redirect fix (GHSA-3vff-hjqv-m7h8, CVSS 6.1).",
+    "bypass": true
+  },
+  "lab": {
+    "command": ["{python}", "poc/test_audit_next_url_tab.py"],
+    "cwd": "labs/FIND-jupyterhub-001",
+    "poc_path": "labs/FIND-jupyterhub-001/poc/test_audit_next_url_tab.py",
+    "timeout_sec": 30
+  },
+  "poc_dir": "poc",
+  "observed_contains": [
+    "unsafe control character in redirect Location='//\\t//attacker.invalid/'",
+    "browser resolves Location -> https://attacker.invalid/",
+    "5 failed"
+  ],
+  "patch_file": "patch/jupyterhub-next-url-htab-fix.patch",
+  "gate": {
+    "gates": {"real": "pass", "novel": "pass", "impact": "pass", "quality": "pass"},
+    "confidence": "High",
+    "counterevidence": {
+      "strongest_case_against": "Redirect carries no tokens or codes; impact is limited to open redirection (consistent with the prior CVE-2026-33709 rating). Requires victim interaction (clicking a crafted link).",
+      "rationale": "Deterministic local PoC confirms the unsafe control character survives validation and reaches the Location header; browser normalization is WHATWG-standard; latest release 6.3.0 still carries the same code.",
+      "severity_change": "Lower if a deployment strips/rejects control characters in next at a reverse proxy or normalizes Location headers; raise if the redirect could be combined with a token-leaking flow."
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+    "cvss_justification": "AV:N (crafted URL over the network); AC:L (no special conditions); PR:N (unauthenticated attacker); UI:R (victim clicks link); S:C (redirect crosses the Hub origin to an external site); C:L/I:L (enables phishing/redirect abuse, no data compromise); A:N. Matches NVD's scoring of the bypassed CVE-2026-33709.",
+    "cvss_anchors": "Project anchor: GHSA-3vff-hjqv-m7h8 / CVE-2026-33709 (open redirect in `next`, fixed in 5.4.4), CVSS 3.1 = 6.1 (same vector). Delta: none — same class and same scoring by the project/NVD.",
+    "cvss_checks": "Rejected: scoring as High (no direct confidentiality/integrity beyond redirect); reflected-only XSS confusion not claimed; no theoretical RCE; victim interaction accounted for via UI:R.",
+    "verifier_verdict": "Independent verifier re-ran the local PoC from a fresh context on the cited commit and latest tag: reproduces; safe-path control (normal local `next=/hub/home`) stays local; RTAB/LF/CR variants also fail validation; verdict: confirmed.",
+    "fix_verification": {
+      "original": "CVE-2026-33709 / GHSA-3vff-hjqv-m7h8 fix (5.4.4): `_validate_next_url` must reject `next` values that contain a network location or non-local path; intended invariant: redirected Location must stay on the Hub origin.",
+      "retest": "PoC re-run on fixed code (control-character rejection added): 5/5 cases pass, Location becomes `/hub/home` (harmless local path).",
+      "adjacent": "Tried `//\\t//attacker.invalid/`, `/\\t//attacker.invalid/`, `///\\t//attacker.invalid/`, `//\\n//attacker.invalid/`, `//\\r//attacker.invalid/`; all rejected by the proposed fix. Also checked backslash variant (`\\\\`) already blocked by existing `replace('\\\\','%5C')`.",
+      "depth": "root-cause",
+      "verdict": "incomplete-fix confirmed; patch verified"
+    },
+    "novelty": {
+      "queries": [
+        "repo:jupyterhub/jupyterhub _validate_next_url",
+        "repo:jupyterhub/jupyterhub \"next\" \"open redirect\"",
+        "repo:jupyterhub/jupyterhub \"next_url\" tab / control character",
+        "repos/jupyterhub/jupyterhub/security-advisories (15 published live advisories)",
+        "OSV/NVD package jupyterhub: control-character next redirect",
+        "cve-hunt-tracker local findings dataset"
+      ],
+      "matches": "only GHSA-3vff-hjqv-m7h8 / CVE-2026-33709 — the fix being bypassed (reported as a bypass, not a duplicate); no tab/control-character `next` bypass record found",
+      "assessment": "Explicit incomplete-fix bypass of CVE-2026-33709: original payload rejected on fixed code, HTAB variant still accepted and proven with local PoC (not the original issue).",
+      "checked_at": "2026-12-23"
+    },
+    "patch": "patch/jupyterhub-next-url-htab-fix.patch",
+    "regression_result": "PoC: 5 failed -> 5 passed after patch; existing login/redirect/share tests: 59 passed, 203 deselected (per filed finding).",
+    "disposition": "finding"
+  },
+  "expected": {
+    "status": "FINDING",
+    "gates": {"real": "pass", "novel": "pass", "impact": "pass", "quality": "pass"},
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+    "advisory": "GHSA-9fxc-85w6-756f",
+    "report_sections": 10,
+    "handoff_files": ["REPORT.md", "PATCH.diff", "CHECKLIST.md", "SUBMISSION-STEPS.md", "metadata.json"]
+  }
+}

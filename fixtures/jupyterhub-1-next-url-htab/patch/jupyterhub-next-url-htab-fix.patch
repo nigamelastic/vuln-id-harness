@@ -1,0 +1,18 @@
+diff --git a/jupyterhub/handlers/base.py b/jupyterhub/handlers/base.py
+index 5d87bf07..6e827521 100644
+--- a/jupyterhub/handlers/base.py
++++ b/jupyterhub/handlers/base.py
+@@ -928,6 +928,13 @@ class BaseHandler(RequestHandler):
+         Returns empty string if next_url is not considered safe,
+         resulting in same behavior as if next_url is not specified.
+         """
++        # Reject ASCII control characters. Browsers strip tabs/newlines
++        # while parsing URLs, which can turn a rejected control-character
++        # payload into a protocol-relative redirect.
++        if any(ord(c) < 0x20 or ord(c) == 0x7F for c in next_url):
++            self.log.warning("Disallowing redirect with control characters in next_url")
++            return ''
++
+         # protect against some browsers' buggy handling of backslash as slash
+         next_url = next_url.replace('\\', '%5C')
+         public_url = self.settings.get("public_url")
