@@ -53,5 +53,5 @@ issues requiring a malicious local operator who already controls the workspace.
 
 | Version | Supported |
 |---|---|
-| 1.x     | Yes       |
-| < 1.0   | No        |
+| 1.2.x   | Yes       |
+| < 1.2   | No        |

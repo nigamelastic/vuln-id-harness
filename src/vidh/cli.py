@@ -867,11 +867,29 @@ def agent_pipeline_cmd(
 def agent_ingest_cmd(
     ctx: typer.Context,
     target: str = typer.Argument(...),
-    run_id: str = typer.Argument(..., metavar="RUN_ID", help="Run id (e.g. 3 or run-3)."),
+    run_id: str | None = typer.Argument(None, metavar="RUN_ID", help="Run id (e.g. 3 or run-3)."),
+    file: str | None = typer.Option(
+        None, "--file", "-f", help="Manual mode: read a JSON result or fenced block from this file ('-' for stdin)."
+    ),
+    role: str | None = typer.Option(
+        None, "--role", help="Manual mode: role that produced the result (required with --file)."
+    ),
 ) -> None:
-    """Validate + apply a completed run's structured `json vidh-result` block via audited workflow calls."""
+    """Validate + apply a structured `json vidh-result` block (from a run, or from a file for manual use)."""
     try:
-        res = agent_ingest.ingest_agent_run(_root(ctx), target, _parse_run_id(run_id))
+        root = _root(ctx)
+        if file is not None:
+            if run_id is not None:
+                raise VidhError("pass either RUN_ID or --file, not both")
+            if not role:
+                raise VidhError("--role is required with --file (sweep|poc-verifier|chain-analyst|report-writer)")
+            res = agent_ingest.ingest_result_file(root, target, role, file)
+        else:
+            if run_id is None:
+                raise VidhError("pass RUN_ID, or use --file PATH --role ROLE for manual ingestion")
+            if role is not None:
+                raise VidhError("--role is only used with --file")
+            res = agent_ingest.ingest_agent_run(root, target, _parse_run_id(run_id))
         typer.echo(json.dumps(res, indent=2))
     except (VidhError, ValidationError, OSError, ValueError) as exc:
         _die(exc)

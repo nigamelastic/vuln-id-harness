@@ -35,6 +35,16 @@ uv run vidh agent grants
 `vidh agent ingest <target> <run-id>` later. Only `completed` runs can be ingested, and a
 run can be ingested at most once.
 
+For manual use (no host-agent CLI), save the agent's JSON result to a file and ingest it:
+
+```bash
+vidh agent ingest owner/repo --role sweep --file result.json
+# or pipe stdin:
+cat result.json | vidh agent ingest owner/repo --role sweep --file -
+```
+
+The file may contain the raw JSON object or a fenced ` ```json vidh-result ` block.
+
 ## One-command pipeline
 
 `vidh agent pipeline` chains the steps above into one invocation:

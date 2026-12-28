@@ -243,7 +243,7 @@ These aren't guidelines — they're enforced in code and CI:
 | `vidh handoff <target>` | Write the local human-submission package (never submits) |
 | `vidh chain add <target> ...` | Record a verified chain (per-link evidence, end-state scored) |
 | `vidh brief render <target> --role ... [--finding ID]` | Render a fresh-context role brief (methodology excerpts + quarantine) |
-| `vidh agent run\|pipeline\|ingest\|runs\|grants` | Run role tasks or the full sweep→verify→verifier(→report) pipeline; apply structured results; inspect runs/grants |
+| `vidh agent run\|pipeline\|ingest\|runs\|grants` | Run role tasks or the full sweep→verify→verifier(→report) pipeline; ingest results (from runs or `--file`); inspect runs/grants |
 | `vidh card list\|validate` | Inspect or validate the pattern library |
 | `vidh replay <fixture-dir>` | Run a replay fixture end-to-end offline |
 | `vidh ledger sync [--online]` | Read-only refresh of external advisory state for findings |

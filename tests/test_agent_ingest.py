@@ -482,3 +482,53 @@ def test_ledger_migration_adds_new_agent_run_columns(tmp_path):
     assert {"advisory_url", "external_state"} <= finding_cols
     # migration is idempotent
     init_db(db)
+
+
+def test_ingest_result_file_raw_json_and_fenced_block(tmp_path):
+    root = tmp_path / "ws"
+    paths = support.start_audit(root)
+    result = dict(SWEEP_RESULT)
+    raw = tmp_path / "result.json"
+    raw.write_text(json.dumps(result), encoding="utf-8")
+    res = agent_ingest.ingest_result_file(root, support.REPO, "sweep", raw)
+    assert res["role"] == "sweep"
+    assert res["source"] == str(raw)
+    assert [c["id"] for c in res["candidates"]] == ["FIND-widget-001", "FIND-widget-002"]
+    doc = load_finding(paths.findings_dir / "FIND-widget-001.md")
+    assert doc.meta.status == "TRIAGED"
+
+    # fenced block works too
+    fenced = tmp_path / "result.md"
+    fenced.write_text(
+        _block(
+            {**result, "candidates": [], "card_outcomes": [], "hypotheses": [{"title": "another", "source": "card-01"}]}
+        ),
+        encoding="utf-8",
+    )
+    res2 = agent_ingest.ingest_result_file(root, support.REPO, "sweep", fenced)
+    assert res2["hypotheses_added"] == 1
+
+
+def test_cli_agent_ingest_manual_file(tmp_path):
+    root = tmp_path / "ws"
+    assert runner.invoke(app, ["--workspace", str(root), "init"]).exit_code == 0
+    support.add_target(root)
+    r = runner.invoke(
+        app, ["--workspace", str(root), "audit", "start", support.REPO, "--offline", "--surface", "web_sessions"]
+    )
+    assert r.exit_code == 0
+    f = tmp_path / "sweep.json"
+    f.write_text(json.dumps(SWEEP_RESULT), encoding="utf-8")
+    r = runner.invoke(
+        app, ["--workspace", str(root), "agent", "ingest", support.REPO, "--role", "sweep", "--file", str(f)]
+    )
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.output)
+    assert out["role"] == "sweep"
+    assert out["candidates"][0]["status"] == "TRIAGED"
+    # wrong combo rejected
+    r2 = runner.invoke(
+        app, ["--workspace", str(root), "agent", "ingest", support.REPO, "run-1", "--file", str(f), "--role", "sweep"]
+    )
+    assert r2.exit_code == 1
+    assert "not both" in r2.output

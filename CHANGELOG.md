@@ -6,6 +6,16 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-29
+
+### Added
+
+- **Manual agent-result ingestion (no backend CLI required):** `vidh agent ingest <target> --role <role> --file <path|->` validates and applies a structured result from a raw JSON file or a fenced `json vidh-result` block, through the same audited workflow functions as run-based ingestion.
+
+### Changed
+
+- `parse_agent_result` now accepts a raw JSON object when no fenced block is present (friendlier for manual/file workflows).
+
 ## [1.1.1] — 2026-12-28
 
 ### Changed

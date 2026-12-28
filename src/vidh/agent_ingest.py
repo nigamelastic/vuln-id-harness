@@ -53,14 +53,26 @@ def extract_result_block(stdout: str) -> str:
 
 
 def parse_agent_result(role: str, stdout: str) -> BaseModel:
+    """Parse a structured agent result from fenced block or raw JSON text."""
     model = AGENT_RESULT_MODELS.get(role)
     if model is None:
         raise VidhError(f"no structured result schema for role {role!r}")
-    block = extract_result_block(stdout)
+    try:
+        block = extract_result_block(stdout)
+        source = "fenced json vidh-result block"
+    except VidhError:
+        raw = (stdout or "").strip()
+        if raw.startswith("{"):
+            block = raw
+            source = "raw JSON"
+        else:
+            raise VidhError(
+                "no ```json vidh-result``` block found in agent output (and input is not a raw JSON object)"
+            ) from None
     try:
         data = json.loads(block)
     except json.JSONDecodeError as exc:
-        raise VidhError(f"agent result is not valid JSON: {exc}") from exc
+        raise VidhError(f"agent result ({source}) is not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise VidhError("agent result must be a JSON object")
     try:
@@ -166,15 +178,16 @@ def _ingest_sweep(root, paths: config.TargetPaths, result: SweepAgentResult) -> 
     }
 
 
-def _ingest_verifier(root, paths: config.TargetPaths, result: VerifierAgentResult, run_id: int) -> dict:
+def _ingest_verifier(root, paths: config.TargetPaths, result: VerifierAgentResult, run_id: int | str) -> dict:
     path = config.finding_path(paths, result.finding_id)
     doc = load_finding(path)
     terminal = {"FINDING", "DROP", "QUEUE", "NEAR-MISS", "DUPLICATE", "KNOWN"}
     if doc.meta.status in terminal:
         raise GateError(f"cannot record a verifier verdict on terminal candidate {doc.meta.id} ({doc.meta.status})")
     control = "unknown" if result.control_safe is None else str(result.control_safe).lower()
+    label = f"run-{run_id}" if isinstance(run_id, int) else str(run_id)
     doc.meta.verifier_verdict = (
-        f"Agent verifier (run-{run_id}): {result.verdict} — reproduces={str(result.reproduces).lower()}; "
+        f"Agent verifier ({label}): {result.verdict} — reproduces={str(result.reproduces).lower()}; "
         f"control_safe={control}; notes: {one_line(result.notes)}"
     )
     save_finding(path, doc)
@@ -193,7 +206,7 @@ def _ingest_verifier(root, paths: config.TargetPaths, result: VerifierAgentResul
             paths,
             "agent.ingest.verdict",
             result.finding_id,
-            f"run-{run_id} verdict={result.verdict} reproduces={result.reproduces}",
+            f"{label} verdict={result.verdict} reproduces={result.reproduces}",
         )
     return {
         "finding_id": result.finding_id,
@@ -229,6 +242,62 @@ def _ingest_report(root, paths: config.TargetPaths, result: ReportAgentResult) -
     return {"reports": reports}
 
 
+def _apply_result(
+    root: str | Path,
+    paths: config.TargetPaths,
+    role: str,
+    result: BaseModel,
+    *,
+    verifier_label: int | str = "manual",
+) -> dict:
+    if isinstance(result, SweepAgentResult):
+        summary = _ingest_sweep(root, paths, result)
+    elif isinstance(result, VerifierAgentResult):
+        summary = _ingest_verifier(root, paths, result, verifier_label)
+    elif isinstance(result, ChainAgentResult):
+        summary = _ingest_chain(root, paths, result)
+    elif isinstance(result, ReportAgentResult):
+        summary = _ingest_report(root, paths, result)
+    else:  # pragma: no cover - AGENT_RESULT_MODELS keeps this unreachable
+        raise VidhError(f"unsupported agent result type for role {role!r}")
+    summary.update({"role": role, "target": paths.repo})
+    return summary
+
+
+def ingest_result_file(root: str | Path, target: str, role: str, file: str | Path) -> dict:
+    """Validate a structured result from a file (or '-') and apply it via audited workflow functions.
+
+    The file may contain either the raw JSON object or a fenced ```json vidh-result``` block.
+    This enables manual use of the structured pipeline without a host-agent backend CLI.
+    """
+    root = config.require_initialized(root)
+    paths = config.resolve_target(root, target)
+    if str(file) == "-":
+        import sys
+
+        text = sys.stdin.read()
+        source = "<stdin>"
+    else:
+        source = str(Path(file))
+        try:
+            text = Path(file).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise VidhError(f"cannot read result file {source}: {exc}") from exc
+    result = parse_agent_result(role, text)
+    summary = _apply_result(root, paths, role, result, verifier_label="manual")
+    with connect(root / "ledger.sqlite") as conn:
+        _event(
+            root,
+            conn,
+            paths,
+            "agent.ingest",
+            f"file:{Path(source).name if source != '<stdin>' else 'stdin'}",
+            json.dumps(summary, default=str)[:1000],
+        )
+    summary.update({"source": source})
+    return summary
+
+
 def ingest_agent_run(root: str | Path, target: str, run_id: int) -> dict:
     """Validate run-*run_id*'s structured result and apply it via audited workflow functions."""
     root = config.require_initialized(root)
@@ -249,16 +318,7 @@ def ingest_agent_run(root: str | Path, target: str, run_id: int) -> dict:
         stdout = str(row["stdout"] or "")
 
     result = parse_agent_result(role, stdout)
-    if isinstance(result, SweepAgentResult):
-        summary = _ingest_sweep(root, paths, result)
-    elif isinstance(result, VerifierAgentResult):
-        summary = _ingest_verifier(root, paths, result, run_id)
-    elif isinstance(result, ChainAgentResult):
-        summary = _ingest_chain(root, paths, result)
-    elif isinstance(result, ReportAgentResult):
-        summary = _ingest_report(root, paths, result)
-    else:  # pragma: no cover - AGENT_RESULT_MODELS keeps this unreachable
-        raise VidhError(f"unsupported agent result type for role {role!r}")
+    summary = _apply_result(root, paths, role, result, verifier_label=run_id)
 
     with connect(root / "ledger.sqlite") as conn:
         mark_agent_run_ingested(conn, run_id)
@@ -270,5 +330,5 @@ def ingest_agent_run(root: str | Path, target: str, run_id: int) -> dict:
             f"run-{run_id}",
             json.dumps(summary, default=str)[:1000],
         )
-    summary.update({"run_id": run_id, "role": role, "target": paths.repo})
+    summary.update({"run_id": run_id, "source": f"run-{run_id}"})
     return summary
