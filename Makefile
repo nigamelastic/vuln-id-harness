@@ -19,8 +19,12 @@ safety:
 	uv run pytest tests/test_safety_grep.py tests/test_envelope.py
 
 replay:
-	uv run vidh replay fixtures/jupyterhub-1-next-url-htab
-	uv run vidh replay fixtures/ragflow-2-scored-switch-ssrf
+	@for d in fixtures/*/; do \
+		if [ -f "$$d/fixture.json" ]; then \
+			echo "== replay $$d"; \
+			uv run vidh replay "$$d" > /dev/null || exit 1; \
+		fi; \
+	done; echo "all replay fixtures passed"
 
 clean:
 	rm -rf .pytest_cache .ruff_cache

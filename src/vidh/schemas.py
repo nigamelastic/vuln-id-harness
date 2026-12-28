@@ -224,6 +224,8 @@ class FindingMeta(_YamlMixin):
     novelty_checked_at: str | None = None
     bypass: bool = False
     human_override: str | None = None
+    advisory_url: str | None = None
+    external_state: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
 

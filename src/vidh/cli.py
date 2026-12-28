@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import json
-import shutil
-import sqlite3
-import subprocess
+import os
+import shlex
 from pathlib import Path
 from typing import NoReturn
 
 import typer
 from pydantic import ValidationError
 
-from . import __version__, config, dupcheck, replay, report, workflow
+from . import __version__, config, dupcheck, labkit, ledgersync, replay, report, workflow
 from . import cards as cards_mod
+from .agents import ROLE_NAMES, AgentBudget, SubprocessBackend
 from .errors import VidhError
 from .safety import assert_clean, scan_tree
 from .schemas import dump_yaml, load_yaml
@@ -25,15 +25,19 @@ app = typer.Typer(
     "Prepares filing-ready reports; a human always submits.",
 )
 intake_app = typer.Typer(help="Target intake & disclosure-channel policy.")
-audit_app = typer.Typer(help="Acquire target artifacts, manage the audit plan and card outcomes.")
+audit_app = typer.Typer(help="Acquire target artifacts, manage the audit plan, card outcomes and queue.")
 candidate_app = typer.Typer(help="Candidate finding records (FIND-*.md) and the state machine.")
 card_app = typer.Typer(help="Pattern-card library (second-pass validation).")
 brief_app = typer.Typer(help="Fresh-context role briefs for agent orchestration.")
+lab_app = typer.Typer(help="Local-lab scaffolding helpers (identities, compose starter).")
+agent_app = typer.Typer(help="Role-scoped agent tasks with budgets, ledger records, and stale handling.")
 app.add_typer(intake_app, name="intake")
 app.add_typer(audit_app, name="audit")
 app.add_typer(candidate_app, name="candidate")
 app.add_typer(card_app, name="card")
 app.add_typer(brief_app, name="brief")
+app.add_typer(lab_app, name="lab")
+app.add_typer(agent_app, name="agent")
 
 
 def _die(exc: Exception) -> NoReturn:
@@ -240,6 +244,69 @@ def audit_report_cmd(ctx: typer.Context, target: str = typer.Argument(...)) -> N
     try:
         path = workflow.audit_report(_root(ctx), target)
         typer.echo(str(path))
+    except (VidhError, ValidationError, OSError) as exc:
+        _die(exc)
+
+
+@audit_app.command("enqueue")
+def audit_enqueue_cmd(
+    ctx: typer.Context,
+    repo: str = typer.Argument(..., help="Target repo in owner/name form."),
+    note: str = typer.Option("", "--note"),
+) -> None:
+    """Add a target to the multi-target audit queue (claim-before-start; no double-auditing)."""
+    try:
+        typer.echo(json.dumps(workflow.audit_queue_add(_root(ctx), repo, note=note), indent=2))
+    except (VidhError, ValidationError, OSError) as exc:
+        _die(exc)
+
+
+@audit_app.command("next")
+def audit_next_cmd(
+    ctx: typer.Context,
+    worker: str = typer.Option("worker", "--worker", help="Worker name recorded on the claim."),
+    offline: bool = typer.Option(False, "--offline", help="Skip clone/network during audit start."),
+    surface: list[str] = typer.Option([], "--surface", "-s", help="Surface tag override (repeatable)."),
+) -> None:
+    """Atomically claim the next queued target and start its audit if intake exists."""
+    try:
+        res = workflow.audit_queue_next(_root(ctx), worker=worker, offline=offline, surfaces=surface or None)
+        typer.echo(json.dumps(res, indent=2, default=str))
+    except (VidhError, ValidationError, OSError) as exc:
+        _die(exc)
+
+
+@audit_app.command("queue")
+def audit_queue_cmd(
+    ctx: typer.Context,
+    release: str | None = typer.Option(None, "--release", help="Release a claim back to queued."),
+    complete: str | None = typer.Option(None, "--complete", help="Mark a claimed target done."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show the audit queue, or release/complete a claimed target."""
+    try:
+        root = _root(ctx)
+        if release and complete:
+            raise VidhError("pass only one of --release or --complete")
+        if release:
+            changed = workflow.audit_queue_release(root, release, complete=False)
+            typer.echo(json.dumps({"repo": release, "released": changed}))
+            return
+        if complete:
+            changed = workflow.audit_queue_release(root, complete, complete=True)
+            typer.echo(json.dumps({"repo": complete, "completed": changed}))
+            return
+        rows = workflow.audit_queue_status(root)
+        if as_json:
+            typer.echo(json.dumps(rows, indent=2))
+            return
+        if not rows:
+            typer.echo("queue is empty")
+        for r in rows:
+            typer.echo(
+                f"{r['repo']:<40} {r['status']:<8} worker={r.get('worker') or '-'} "
+                f"added={r.get('added_at') or '-'} note={r.get('note') or ''}"
+            )
     except (VidhError, ValidationError, OSError) as exc:
         _die(exc)
 
@@ -539,37 +606,14 @@ def chain_cmd(
 def ledger_cmd(
     ctx: typer.Context,
     action: str = typer.Argument(..., help="sync"),
-    online: bool = typer.Option(False, "--online", help="Perform read-only public advisory checks."),
+    online: bool = typer.Option(False, "--online", help="Read-only refresh of external advisory state."),
 ) -> None:
-    """Ledger maintenance (read-only sync; never submits)."""
+    """Ledger maintenance (read-only sync for findings with an advisory_url; never submits)."""
     try:
         if action != "sync":
             raise VidhError("usage: vidh ledger sync [--online]")
         root = config.require_initialized(_root(ctx))
-        with sqlite3.connect(str(root / "ledger.sqlite")) as conn:
-            targets = conn.execute("SELECT repo FROM targets ORDER BY repo").fetchall()
-        summary = []
-        for row in targets:
-            repo = row["repo"]
-            entry: dict[str, object] = {"repo": repo, "online": online}
-            if online and shutil.which("gh"):
-                proc = subprocess.run(  # noqa: S603 - fixed read-only gh GET argv
-                    ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/security-advisories"],
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                    check=False,
-                )
-                if proc.returncode == 0:
-                    try:
-                        data = json.loads(proc.stdout or "[]")
-                        flat = [i for page in data for i in page] if data and isinstance(data[0], list) else data
-                        entry["advisories"] = len(flat)
-                    except json.JSONDecodeError:
-                        entry["error"] = "unparseable response"
-                else:
-                    entry["error"] = (proc.stderr or "").strip()[:200]
-            summary.append(entry)
+        summary = ledgersync.sync_ledger(root, online=online)
         typer.echo(json.dumps(summary, indent=2))
     except (VidhError, ValidationError, OSError) as exc:
         _die(exc)
@@ -651,6 +695,105 @@ def brief_render_cmd(
     try:
         path = workflow.render_brief(_root(ctx), target, role)
         typer.echo(str(path))
+    except (VidhError, ValidationError, OSError) as exc:
+        _die(exc)
+
+
+@lab_app.command("init")
+def lab_init_cmd(
+    ctx: typer.Context,
+    target: str = typer.Argument(...),
+    finding_id: str = typer.Argument(..., metavar="ID"),
+    compose: bool = typer.Option(False, "--compose", help="Also write a local-only docker-compose starter."),
+) -> None:
+    """Scaffold labs/<id>/ with PoC README, sample lab spec, two synthetic identities, optional compose."""
+    try:
+        res = labkit.write_lab_scaffold(_root(ctx), target, finding_id, compose=compose)
+        typer.echo(json.dumps(res, indent=2))
+    except (VidhError, ValidationError, OSError) as exc:
+        _die(exc)
+
+
+@agent_app.command("run")
+def agent_run_cmd(
+    ctx: typer.Context,
+    target: str = typer.Argument(...),
+    role: str = typer.Option(..., "--role", help=f"Role: {', '.join(ROLE_NAMES)}"),
+    backend_cmd: str | None = typer.Option(
+        None, "--backend-cmd", help="Host agent CLI argv (defaults to $VIDH_AGENT_CMD)."
+    ),
+    task_ref: str = typer.Option("", "--task-ref"),
+    timeout: int = typer.Option(600, "--timeout", help="Wall-clock budget in seconds."),
+    max_turns: int = typer.Option(1, "--max-turns"),
+    stale_after: int = typer.Option(3600, "--stale-after", help="Mark older running tasks stale (seconds)."),
+    context: str = typer.Option("", "--context", help="Trusted extra operator context for the brief."),
+) -> None:
+    """Run one role-scoped agent task with a fresh brief, budget caps, ledger record, and artifacts."""
+    try:
+        raw_cmd = backend_cmd or os.environ.get("VIDH_AGENT_CMD", "")
+        if not raw_cmd.strip():
+            raise VidhError("no backend command: pass --backend-cmd or set VIDH_AGENT_CMD")
+        argv = shlex.split(raw_cmd)
+        backend = SubprocessBackend(argv)
+        budget = AgentBudget(max_turns=max_turns, max_wall_sec=timeout, stale_after_sec=stale_after)
+        res = workflow.run_agent_task(
+            _root(ctx),
+            target,
+            role=role,
+            backend=backend,
+            budget=budget,
+            task_ref=task_ref,
+            context=context,
+        )
+        typer.echo(json.dumps(res, indent=2))
+    except (VidhError, ValidationError, OSError, ValueError) as exc:
+        _die(exc)
+
+
+@agent_app.command("runs")
+def agent_runs_cmd(
+    ctx: typer.Context,
+    target: str = typer.Argument(...),
+    mark_stale: int | None = typer.Option(
+        None, "--mark-stale", help="Mark running tasks older than N seconds as stale before listing."
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """List agent task runs for a target (and optionally mark stale running tasks)."""
+    try:
+        root = _root(ctx)
+        marked = None
+        if mark_stale is not None:
+            marked = workflow.mark_stale_agents(root, target, older_than_sec=mark_stale)
+        rows = workflow.list_agent_runs_for_target(root, target)
+        if as_json:
+            typer.echo(json.dumps({"marked_stale": marked, "runs": rows}, indent=2, default=str))
+            return
+        if marked is not None:
+            typer.echo(f"marked stale: {marked}")
+        if not rows:
+            typer.echo("no agent runs")
+        for r in rows:
+            typer.echo(
+                f"run-{r['id']} {r['role']:<13} {r['status']:<10} exit={r.get('exit_code')} "
+                f"ref={r.get('task_ref')} detail={r.get('detail') or ''}"
+            )
+    except (VidhError, ValidationError, OSError) as exc:
+        _die(exc)
+
+
+@agent_app.command("grants")
+def agent_grants_cmd(as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show least-privilege tool grants per role."""
+    try:
+        from .agents import ROLE_GRANTS, ROLE_TOOLS, grant_summary
+
+        if as_json:
+            payload = {role: {**ROLE_GRANTS[role].__dict__, "tools": sorted(ROLE_TOOLS[role])} for role in ROLE_NAMES}
+            typer.echo(json.dumps(payload, indent=2))
+            return
+        for role in ROLE_NAMES:
+            typer.echo(f"{role:<14} {grant_summary(role)}")
     except (VidhError, ValidationError, OSError) as exc:
         _die(exc)
 

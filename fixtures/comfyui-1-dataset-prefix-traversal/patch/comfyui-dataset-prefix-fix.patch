@@ -1,0 +1,147 @@
+diff --git a/comfy_extras/nodes_dataset.py b/comfy_extras/nodes_dataset.py
+index 361328b..b09191c 100644
+--- a/comfy_extras/nodes_dataset.py
++++ b/comfy_extras/nodes_dataset.py
+@@ -392,6 +392,14 @@ class LoadVideoTextDataSetFromFolderNode(io.ComfyNode):
+         return io.NodeOutput(videos, captions)
+ 
+ 
++def _output_file_path(output_dir, filename):
++    """Resolve a filename under output_dir, rejecting any escape."""
++    filepath = os.path.abspath(os.path.join(output_dir, filename))
++    if not folder_paths.is_within_directory(output_dir, filepath):
++        raise ValueError("Saving files outside the output folder is not allowed.")
++    return filepath
++
++
+ def save_images_to_folder(image_list, output_dir, prefix="image", overwrite=True):
+     """Utility function to save a list of image tensors to disk.
+ 
+@@ -437,7 +445,7 @@ def save_images_to_folder(image_list, output_dir, prefix="image", overwrite=True
+         else:
+             _, _, counter, _, resolved_prefix = folder_paths.get_save_image_path(prefix, output_dir)
+             filename = f"{resolved_prefix}_{counter:05}_{idx:05d}.png"
+-        filepath = os.path.join(output_dir, filename)
++        filepath = _output_file_path(output_dir, filename)
+         img.save(filepath)
+         saved_files.append(filename)
+ 
+@@ -548,7 +556,7 @@ class SaveImageTextDataSetToFolderNode(io.ComfyNode):
+         if texts:
+             for idx, (filename, caption) in enumerate(zip(saved_files, texts)):
+                 caption_filename = filename.replace(".png", ".txt")
+-                caption_path = os.path.join(output_dir, caption_filename)
++                caption_path = _output_file_path(output_dir, caption_filename)
+                 with open(caption_path, "w", encoding="utf-8") as f:
+                     f.write(caption)
+ 
+diff --git a/tests-unit/security_test/test_dataset_save_prefix_traversal.py b/tests-unit/security_test/test_dataset_save_prefix_traversal.py
+new file mode 100644
+index 0000000..e638572
+--- /dev/null
++++ b/tests-unit/security_test/test_dataset_save_prefix_traversal.py
+@@ -0,0 +1,104 @@
++"""Regression tests for the dataset saver filename_prefix path traversal.
++
++SaveImageDataSetToFolder / SaveImageTextDataSetToFolder pass the workflow
++controlled filename_prefix straight into save_images_to_folder.  The overwrite
++branch never validates the resulting path, and the increment branch only
++validates the directory returned by get_save_image_path.  Either mode lets a
++crafted workflow write its PNG/caption outside the output directory.
++
++The previous CVE-2026-92816 fix only constrained folder_name; these tests pin
++the remaining filename_prefix escape.
++"""
++
++import os
++
++import pytest
++import torch
++
++import folder_paths
++from comfy_extras import nodes_dataset
++
++
++def _image():
++    return torch.zeros((1, 4, 4, 3), dtype=torch.float32)
++
++
++@pytest.fixture
++def sandbox(tmp_path, monkeypatch):
++    out = tmp_path / "output"
++    out.mkdir()
++    monkeypatch.setattr(folder_paths, "output_directory", str(out))
++    return tmp_path, out
++
++
++def test_overwrite_absolute_prefix_escape_rejected(sandbox):
++    tmp_path, _ = sandbox
++    outside = tmp_path / "outside"
++    outside.mkdir()
++
++    with pytest.raises(ValueError):
++        nodes_dataset.SaveImageTextDataSetToFolderNode.execute(
++            [_image()], ["dataset"], [str(outside / "pwn")], ["overwrite"], ["CAPTION"]
++        )
++
++    assert list(outside.iterdir()) == []
++
++
++def test_overwrite_relative_prefix_escape_rejected(sandbox):
++    tmp_path, _ = sandbox
++    outside = tmp_path / "outside"
++    outside.mkdir()
++    prefix = os.path.join("..", "..", "outside", "pwn")
++
++    with pytest.raises(ValueError):
++        nodes_dataset.SaveImageTextDataSetToFolderNode.execute(
++            [_image()], ["dataset"], [prefix], ["overwrite"], ["CAPTION"]
++        )
++
++    assert list(outside.iterdir()) == []
++
++
++def test_increment_trailing_slash_prefix_escape_rejected(sandbox):
++    tmp_path, out = sandbox
++    # A prefix whose normalized form is ".." makes dirname(normpath(prefix)) == "",
++    # which passed the old get_save_image_path directory check.  The trailing
++    # slash then turns the raw resolved_prefix into a path outside the folder.
++    (out / "dataset" / "a").mkdir(parents=True)
++    prefix = "a/../..//"
++
++    with pytest.raises(ValueError):
++        nodes_dataset.SaveImageTextDataSetToFolderNode.execute(
++            [_image()], ["dataset"], [prefix], ["increment"], ["CAPTION"]
++        )
++
++    assert not (tmp_path / "output" / "_00001_00000.png").exists()
++    assert not (tmp_path / "output" / "_00001_00000.txt").exists()
++
++
++def test_symlink_subfolder_escape_rejected(sandbox):
++    tmp_path, out = sandbox
++    outside = tmp_path / "outside"
++    outside.mkdir()
++    dataset = out / "dataset"
++    dataset.mkdir()
++    try:
++        (dataset / "link").symlink_to(outside)
++    except (OSError, NotImplementedError):
++        pytest.skip("symlinks not supported on this platform/filesystem")
++
++    with pytest.raises(ValueError):
++        nodes_dataset.SaveImageTextDataSetToFolderNode.execute(
++            [_image()], ["dataset"], ["link/pwn"], ["overwrite"], ["CAPTION"]
++        )
++
++    assert list(outside.iterdir()) == []
++
++
++def test_legit_prefix_still_saves_inside_output(sandbox):
++    _, out = sandbox
++    nodes_dataset.SaveImageTextDataSetToFolderNode.execute(
++        [_image()], ["dataset"], ["cat"], ["overwrite"], ["caption"]
++    )
++
++    assert (out / "dataset" / "cat_00000.png").is_file()
++    assert (out / "dataset" / "cat_00000.txt").read_text() == "caption"

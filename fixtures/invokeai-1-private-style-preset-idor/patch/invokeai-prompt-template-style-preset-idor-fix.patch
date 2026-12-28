@@ -1,0 +1,192 @@
+diff --git a/invokeai/app/invocations/prompt_template.py b/invokeai/app/invocations/prompt_template.py
+index 2a1d7287..47f31b79 100644
+--- a/invokeai/app/invocations/prompt_template.py
++++ b/invokeai/app/invocations/prompt_template.py
+@@ -1,6 +1,11 @@
+ from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput, invocation, invocation_output
+ from invokeai.app.invocations.fields import InputField, OutputField, StylePresetField, UIComponent
+ from invokeai.app.services.shared.invocation_context import InvocationContext
++from invokeai.app.services.style_preset_records.style_preset_records_common import (
++    PresetType,
++    StylePresetNotFoundError,
++    StylePresetRecordDTO,
++)
+ 
+ PROMPT_PLACEHOLDER = "{prompt}"
+ 
+@@ -50,9 +55,34 @@ class PromptTemplateInvocation(BaseInvocation):
+         ui_component=UIComponent.Textarea,
+     )
+ 
++    def _resolve_style_preset(self, context: InvocationContext) -> StylePresetRecordDTO:
++        """Resolve the referenced preset, enforcing the same access rules as the REST API.
++
++        The record store is unscoped, so without this check a user could read another user's
++        private style preset by enqueueing a graph that references its id -- the templates are
++        rendered into this node's output and recoverable from the queue item's results.
++        """
++        style_preset_id = self.style_preset.style_preset_id
++        try:
++            style_preset = context._services.style_preset_records.get(style_preset_id)
++        except StylePresetNotFoundError as e:
++            raise ValueError(f"The selected style preset '{style_preset_id}' could not be found.") from e
++
++        config = context._services.configuration
++        if config.multiuser:
++            queue_user_id = context._data.queue_item.user_id
++            user = context._services.users.get(queue_user_id)
++            is_admin = bool(user and user.is_admin)
++            is_owner = style_preset.user_id == queue_user_id
++            is_default = style_preset.type == PresetType.Default
++            if not (is_default or is_owner or style_preset.is_public or is_admin):
++                raise ValueError(f"The selected style preset '{style_preset_id}' is not accessible to this user.")
++
++        return style_preset
++
+     def invoke(self, context: InvocationContext) -> PromptTemplateOutput:
+-        # Fetch the style preset from the database
+-        style_preset = context._services.style_preset_records.get(self.style_preset.style_preset_id)
++        # Fetch the style preset from the database, after checking the queueing user may read it
++        style_preset = self._resolve_style_preset(context)
+ 
+         # Get the template prompts
+         positive_template = style_preset.preset_data.positive_prompt
+diff --git a/tests/app/invocations/test_prompt_template_authz.py b/tests/app/invocations/test_prompt_template_authz.py
+new file mode 100644
+index 00000000..b90eed53
+--- /dev/null
++++ b/tests/app/invocations/test_prompt_template_authz.py
+@@ -0,0 +1,133 @@
++"""Authorization for the style preset looked up by PromptTemplateInvocation.
++
++The style preset record store is unscoped, and the node renders the resolved templates into its
++output (which is persisted in the queue item's results). It must enforce the same
++own/public/default/admin rule as the REST style-preset routes, mirroring the check
++TextLLMWithPresetInvocation performs for system prompts.
++"""
++
++from types import SimpleNamespace
++
++import pytest
++
++from invokeai.app.invocations.fields import StylePresetField
++from invokeai.app.invocations.prompt_template import PromptTemplateInvocation
++from invokeai.app.services.style_preset_records.style_preset_records_common import (
++    PresetData,
++    PresetType,
++    StylePresetWithoutId,
++)
++from invokeai.app.services.style_preset_records.style_preset_records_default import StylePresetRecordsStorage
++from invokeai.app.services.users.users_common import UserCreateRequest
++
++
++def _make_user(services, username: str, *, is_admin: bool = False):
++    return services.users.create(
++        UserCreateRequest(username=username, password="TestPass123!", is_admin=is_admin),
++        strict_password_checking=False,
++    )
++
++
++def _make_context(mock_services, user_id: str) -> SimpleNamespace:
++    return SimpleNamespace(
++        _services=mock_services,
++        _data=SimpleNamespace(queue_item=SimpleNamespace(user_id=user_id)),
++    )
++
++
++def _preset(records: StylePresetRecordsStorage, owner_id: str, *, preset_type=PresetType.User, is_public=False):
++    return records.create(
++        StylePresetWithoutId(
++            name="Preset",
++            preset_data=PresetData(positive_prompt="{prompt}, SECRET_TEMPLATE", negative_prompt="SECRET_NEGATIVE"),
++            type=preset_type,
++            is_public=is_public,
++        ),
++        user_id=owner_id,
++    )
++
++
++def _invoke(context: SimpleNamespace, preset_id: str) -> str:
++    return (
++        PromptTemplateInvocation(
++            style_preset=StylePresetField(style_preset_id=preset_id),
++            positive_prompt="a fox",
++            negative_prompt="bad",
++        )
++        .invoke(context)
++        .positive_prompt
++    )
++
++
++def test_non_admin_cannot_read_another_users_private_style_preset(mock_sqlite_database, mock_services) -> None:
++    alice = _make_user(mock_services, "alice-prompt-template")
++    bob = _make_user(mock_services, "bob-prompt-template")
++    records = StylePresetRecordsStorage(mock_sqlite_database)
++    preset = _preset(records, alice.user_id)
++    mock_services.style_preset_records = records
++    mock_services.configuration.multiuser = True
++
++    with pytest.raises(ValueError, match="not accessible to this user"):
++        _invoke(_make_context(mock_services, bob.user_id), preset.id)
++
++
++def test_owner_can_use_own_private_style_preset(mock_sqlite_database, mock_services) -> None:
++    alice = _make_user(mock_services, "alice-owner")
++    records = StylePresetRecordsStorage(mock_sqlite_database)
++    preset = _preset(records, alice.user_id)
++    mock_services.style_preset_records = records
++    mock_services.configuration.multiuser = True
++
++    assert "SECRET_TEMPLATE" in _invoke(_make_context(mock_services, alice.user_id), preset.id)
++
++
++def test_public_style_preset_is_usable_by_another_user(mock_sqlite_database, mock_services) -> None:
++    alice = _make_user(mock_services, "alice-public")
++    bob = _make_user(mock_services, "bob-public")
++    records = StylePresetRecordsStorage(mock_sqlite_database)
++    preset = _preset(records, alice.user_id, is_public=True)
++    mock_services.style_preset_records = records
++    mock_services.configuration.multiuser = True
++
++    assert "SECRET_TEMPLATE" in _invoke(_make_context(mock_services, bob.user_id), preset.id)
++
++
++def test_default_style_preset_is_usable_by_another_user(mock_sqlite_database, mock_services) -> None:
++    alice = _make_user(mock_services, "alice-default")
++    bob = _make_user(mock_services, "bob-default")
++    records = StylePresetRecordsStorage(mock_sqlite_database)
++    preset = _preset(records, alice.user_id, preset_type=PresetType.Default, is_public=False)
++    mock_services.style_preset_records = records
++    mock_services.configuration.multiuser = True
++
++    assert "SECRET_TEMPLATE" in _invoke(_make_context(mock_services, bob.user_id), preset.id)
++
++
++def test_admin_can_use_another_users_private_style_preset(mock_sqlite_database, mock_services) -> None:
++    alice = _make_user(mock_services, "alice-admin-target")
++    admin = _make_user(mock_services, "admin-prompt-template", is_admin=True)
++    records = StylePresetRecordsStorage(mock_sqlite_database)
++    preset = _preset(records, alice.user_id)
++    mock_services.style_preset_records = records
++    mock_services.configuration.multiuser = True
++
++    assert "SECRET_TEMPLATE" in _invoke(_make_context(mock_services, admin.user_id), preset.id)
++
++
++def test_single_user_mode_skips_style_preset_ownership_check(mock_sqlite_database, mock_services) -> None:
++    alice = _make_user(mock_services, "alice-single")
++    records = StylePresetRecordsStorage(mock_sqlite_database)
++    preset = _preset(records, alice.user_id)
++    mock_services.style_preset_records = records
++    mock_services.configuration.multiuser = False
++
++    assert "SECRET_TEMPLATE" in _invoke(_make_context(mock_services, "system"), preset.id)
++
++
++def test_missing_style_preset_reports_a_clear_error(mock_sqlite_database, mock_services) -> None:
++    bob = _make_user(mock_services, "bob-missing")
++    mock_services.style_preset_records = StylePresetRecordsStorage(mock_sqlite_database)
++    mock_services.configuration.multiuser = True
++
++    with pytest.raises(ValueError, match="could not be found"):
++        _invoke(_make_context(mock_services, bob.user_id), "missing-preset-id")

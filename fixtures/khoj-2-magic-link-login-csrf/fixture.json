@@ -1,0 +1,102 @@
+{
+  "name": "khoj-2-magic-link-login-csrf",
+  "description": "Replay of filed finding khoj-2 / GHSA-qrxf-5rc8-pmwh: magic-link sign-in lacks browser binding, enabling login CSRF and silent session swap to an attacker account (CWE-352). Derived from cve-hunt-tracker submissions/khoj-magic-link-login-csrf.md; sanitized and self-contained.",
+  "intake": {
+    "repo": "khoj-ai/khoj",
+    "url": "https://github.com/khoj-ai/khoj",
+    "ecosystem": "pypi",
+    "default_branch": "main",
+    "audit_commit": "df727c9994dabfe12139b5bbcb55bf05280306e9",
+    "latest_tag": "2.0.0",
+    "latest_release_commit": "df727c99",
+    "channel": "github-pvr",
+    "contact": "https://github.com/khoj-ai/khoj/security/advisories/new",
+    "policy_url": "https://github.com/khoj-ai/khoj/security/policy",
+    "cna": "GitHub (CNA-2019-0009)",
+    "cvss_version": "3.1",
+    "ai_disclosure": "true"
+  },
+  "surfaces": [
+    "web_sessions"
+  ],
+  "candidate": {
+    "title": "Magic-link sign-in lacks browser binding, enabling login CSRF and silent session swap to an attacker account",
+    "class": "CWE-352 Cross-Site Request Forgery (login CSRF)",
+    "component": "src/khoj/routers/auth.py:164-175 (GET /auth/magic); src/khoj/routers/email.py:54-58",
+    "source": "card-01",
+    "summary": "GET /auth/magic validates the code/email pair and sets request.session['user'] without checking any session-bound state, nonce, or browser binding. An attacker requests a magic link for their own account and sends it to a victim; when the victim opens it, their session cookie is replaced with an authenticated session for the attacker's account (top-level GET, SameSite=Lax does not prevent it).",
+    "preconditions": "- Attacker position: unauthenticated remote attacker who can receive their own magic-link email (own Khoj account).\n- Required config: auth mode enabled (anonymous_mode false), magic-link sign-in reachable.\n- Reachability: victim opens the attacker's magic link (top-level GET).",
+    "root_cause": "POST /auth/magic stores no session/nonce state and the emailed URL only carries code+email; GET /auth/magic validates code/email then unconditionally sets request.session['user'] for whichever browser opens it.",
+    "attacker_gain": "Login CSRF / session swap: the victim is silently signed into the attacker's account; conversations, uploaded files, memories, and OAuth integrations the victim creates afterwards are stored in and readable by the attacker's account (session integrity / data capture).",
+    "bypass": false
+  },
+  "lab": {
+    "command": [
+      "{python}",
+      "poc/test_magic_link_login_csrf.py"
+    ],
+    "cwd": "labs/{finding_id}",
+    "poc_path": "labs/{finding_id}/poc/test_magic_link_login_csrf.py",
+    "timeout_sec": 30
+  },
+  "poc_dir": "poc",
+  "observed_contains": [
+    "victim_before=victim@example.com victim_after=attacker@example.com status=307",
+    "attacker_can_list=True",
+    "FAILED: victim session was swapped to attacker account via login CSRF"
+  ],
+  "patch_file": "patch/khoj-0002-bind-magic-link-to-requesting-browser.patch",
+  "gate": {
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "confidence": "High",
+    "counterevidence": {
+      "strongest_case_against": "Victim must open the attacker's magic link (UI:R); pre-existing data in the victim's own account is not exposed — harm is capture of subsequent activity and session-state integrity.",
+      "rationale": "Deterministic local replica shows victim session switched from victim@example.com to attacker@example.com with 307, and the attacker can list the victim's newly created conversation; the same-browser control works; verified on release 2.0.0.",
+      "severity_change": "Lower if SameSite=Strict/Origin checks block cross-site top-level GET or magic-link login disabled; raise if pre-existing victim data becomes readable."
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
+    "cvss_justification": "AV:N (magic-link URL over network); AC:L (standard magic link, no secret/race); PR:N (attacker uses own email account); UI:R (victim opens link); S:U (within Khoj session/account boundary); C:L (victim's subsequent content becomes readable by attacker); I:L (victim's authenticated session replaced); A:N. 5.4 Medium.",
+    "cvss_anchors": "Project anchor: khoj OAuth/login-CSRF class (project's own severity calibration: medium CSRF with user interaction, 5.4, vector AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N). Matches the filed vector; delta none.",
+    "cvss_checks": "Rejected: High (pre-existing victim data not exposed; only subsequent activity captured; UI:R); rejected Low (real cross-account data capture demonstrated); scope unchanged.",
+    "verifier_verdict": "Independent verifier re-ran the local PoC on cited commit/release 2.0.0: session swap reproduced (victim_after=attacker@example.com, attacker_can_list=True); patched nonce binding returns 403 and preserves the victim session; verdict: confirmed.",
+    "novelty": {
+      "queries": [
+        "repo:khoj-ai/khoj auth/magic code email",
+        "repo:khoj-ai/khoj magic link login csrf",
+        "repos/khoj-ai/khoj/security-advisories (published advisories reviewed)",
+        "OSV/NVD package khoj: magic link CSRF session",
+        "cve-hunt-tracker local findings dataset"
+      ],
+      "matches": "none for magic-link login CSRF; separate khoj finding covers Notion OAuth predictable state (CVE-2025-69207 incomplete fix, different flow); no prior report on /auth/magic browser binding",
+      "assessment": "Novel login-CSRF: magic-link code is valid independent of the requesting browser and no advisory covers /auth/magic session binding.",
+      "checked_at": "2026-12-23"
+    },
+    "patch": "patch/khoj-0002-bind-magic-link-to-requesting-browser.patch",
+    "regression_result": "Local test: magic_link victim_before=victim@example.com victim_after=attacker@example.com status=307 attacker_can_list=True (vulnerable); patched regression returns 403, victim session preserved, same-browser flow 307.",
+    "disposition": "finding"
+  },
+  "expected": {
+    "status": "FINDING",
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
+    "advisory": "GHSA-qrxf-5rc8-pmwh",
+    "report_sections": 10,
+    "handoff_files": [
+      "REPORT.md",
+      "PATCH.diff",
+      "CHECKLIST.md",
+      "SUBMISSION-STEPS.md",
+      "metadata.json"
+    ]
+  }
+}

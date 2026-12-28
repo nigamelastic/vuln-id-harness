@@ -75,3 +75,35 @@ Append-only record of implementation decisions, per `BUILDER-AGENTS.md`.
 - **CI**: GitHub Actions runs `uv sync --dev`, `make test`, ruff, and `vidh safety check`.
 - **Git note**: directory was not a git repo; initialized with `main` branch, committed and
   pushed to a new public GitHub repository `nigamelastic/vuln-id-harness`.
+
+## 2026-12-28 — v0.2.0 (Phase 3–4 continuation)
+
+- **Audit queue**: SQLite `audit_queue` table; `queue_claim_next` uses `BEGIN IMMEDIATE` for
+  atomic claim (newest queued target by `added_at` with context-managed commit) preventing
+  double-auditing. `audit next` claims then starts the audit if an intake exists; if intake
+  is missing the claim is kept and `needs_intake`/`next_step` is returned. A failing
+  `audit start` releases the claim back to `queued`. `queue --release/--complete` manage
+  ownership. Workspaces stay per-target (`workspaces/<slug>/`) so two-target queue runs are
+  isolated.
+- **Agent runner**: `AgentBudget(max_turns, max_wall_sec, stale_after_sec)`;
+  `run_agent_task` writes `briefs/<role>-run-<id>.md` + `agent_runs/run-<id>.md`, records
+  `agent_runs` rows (running/completed/failed/timed-out/stale), enforces wall-clock timeout
+  via subprocess timeout (process killed), captures timeouts as `timed-out` rows rather than
+  crashing, marks older running rows stale, and truncates stored stdout/stderr to 20 KB.
+  `max_turns` is validated (>=1) and recorded; for the subprocess adapter one spawn is one
+  turn (multi-turn loops are backend responsibility).
+- **Tool policy**: `ROLE_TOOLS` allowlist enforced by `assert_tool_allowed`; the runner
+  requires at least `read_file`. Grants are also embedded in the brief; external CLIs remain
+  operator-supplied and must honor the declared grant (documented limitation).
+- **Lab helpers**: `labkit.write_lab_scaffold` never writes `lab.json` (only
+  `lab.example.json`) so a scaffold cannot be accidentally "verified"; identities use
+  `secrets` random local-only credentials; compose ports bind `127.0.0.1` only.
+- **Ledger sync**: `findings` table gains `advisory_url`/`external_state`; sync only
+  touches findings that declare an `advisory_url`, uses read-only `gh api --method GET`,
+  records errors per finding, and journals `ledger.sync`.
+- **Fixtures**: 6 new sanitized fixtures (total 8, primary classes CWE-601, CWE-918,
+  CWE-345, CWE-22, CWE-200/522, CWE-502, CWE-352, CWE-639/863). PoCs are self-contained
+  local replicas supporting `--check-fixed`; the pickle fixture uses a harmless marker
+  callable (no shell); patches are the operator's tested patches from `cve-hunt-tracker`.
+- **Version**: 0.2.0; README rewritten for approachability, operator docs added under
+  `docs/`.

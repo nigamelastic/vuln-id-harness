@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+import time
 from pathlib import Path
 
 from . import cards as cards_mod
@@ -44,10 +46,18 @@ from .ledger import (
     connect,
     create_audit,
     current_audit,
+    finish_agent_run,
+    list_agent_runs,
     list_chains,
+    mark_stale_agent_runs,
+    queue_add,
+    queue_claim_next,
+    queue_list,
+    queue_release,
     record_audit_event,
     record_gates,
     set_audit_status,
+    start_agent_run,
     upsert_card_outcome,
     upsert_finding,
     upsert_target,
@@ -1039,3 +1049,253 @@ def render_brief(root: str | Path, target: str, role: str) -> Path:
     with connect(root / "ledger.sqlite") as conn:
         _event(paths, conn, "brief.render", f"briefs/{role}.md", f"role={role}")
     return out
+
+
+# --------------------------------------------------------------------------- multi-target audit queue
+
+
+def audit_queue_add(root: str | Path, repo: str, *, note: str = "") -> dict:
+    """Enqueue a target (owner/name) for later claim; idempotent if already queued/claimed."""
+    root = config.require_initialized(root)
+    repo = repo.strip()
+    if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+        raise VidhError("queue repo must be in owner/name form")
+    with connect(root / "ledger.sqlite") as conn:
+        status = queue_add(conn, repo, one_line(note))
+        record_audit_event(
+            root, conn, actor="cli", action="audit.enqueue", repo=repo, ref="audit_queue", detail=f"status={status}"
+        )
+    return {"repo": repo, "status": status, "note": note}
+
+
+def audit_queue_status(root: str | Path) -> list[dict]:
+    root = config.require_initialized(root)
+    with connect(root / "ledger.sqlite") as conn:
+        return [dict(row) for row in queue_list(conn)]
+
+
+def audit_queue_release(root: str | Path, repo: str, *, complete: bool = False) -> bool:
+    root = config.require_initialized(root)
+    with connect(root / "ledger.sqlite") as conn:
+        changed = queue_release(conn, repo, complete=complete)
+        record_audit_event(
+            root,
+            conn,
+            actor="cli",
+            action="audit.queue.complete" if complete else "audit.queue.release",
+            repo=repo,
+            ref="audit_queue",
+            detail=f"changed={changed}",
+        )
+    return changed
+
+
+def audit_queue_next(
+    root: str | Path,
+    *,
+    worker: str = "worker",
+    offline: bool = False,
+    surfaces: list[str] | None = None,
+) -> dict:
+    """Atomically claim the next queued target; start its audit when an intake already exists."""
+    root = config.require_initialized(root)
+    worker = (worker or "worker").strip() or "worker"
+    with connect(root / "ledger.sqlite") as conn:
+        claimed = queue_claim_next(conn, worker)
+        if claimed is None:
+            return {"claimed": None, "message": "queue is empty (no queued targets)"}
+        row = dict(claimed)
+        record_audit_event(
+            root,
+            conn,
+            actor=worker,
+            action="audit.queue.claim",
+            repo=row["repo"],
+            ref="audit_queue",
+            detail=f"worker={worker}",
+        )
+    repo = row["repo"]
+    intake_exists = (root / "workspaces" / config.slugify_repo(repo) / "intake.yaml").exists()
+    if not intake_exists:
+        return {
+            **row,
+            "worker": worker,
+            "name": worker,
+            "needs_intake": True,
+            "audit_started": False,
+            "next_step": f"run `vidh intake add {repo} ...` then `vidh audit start {repo}`",
+        }
+    try:
+        started = audit_start(root, repo, offline=offline, surfaces=surfaces)
+    except Exception:
+        with connect(root / "ledger.sqlite") as conn:
+            queue_release(conn, repo, complete=False)
+            record_audit_event(
+                root, conn, actor=worker, action="audit.queue.release_failed", repo=repo, ref="audit_queue"
+            )
+        raise
+    return {
+        **row,
+        "status": "claimed",
+        "name": worker,
+        "needs_intake": False,
+        "audit_started": True,
+        "slug": started.get("slug"),
+        "applicable_cards": started.get("applicable_cards", []),
+    }
+
+
+# --------------------------------------------------------------------------- agent runner (Phase 3)
+
+
+MAX_AGENT_OUTPUT_CHARS = 20_000
+
+
+def run_agent_task(
+    root: str | Path,
+    target: str,
+    *,
+    role: str,
+    backend,
+    budget=None,
+    task_ref: str = "",
+    excerpts: dict[str, str] | None = None,
+    context: str = "",
+) -> dict:
+    """Run one role-scoped agent task with fresh context, budgets, run ledger, and artifacts."""
+    from .agents import ROLE_GRANTS, ROLE_NAMES, AgentBudget, assert_tool_allowed
+    from .briefs import render_role_brief
+
+    root = config.require_initialized(root)
+    if role not in ROLE_NAMES:
+        raise VidhError(f"unknown role {role!r}; choose from: {', '.join(ROLE_NAMES)}")
+    assert_tool_allowed(role, "read_file")  # every role is read-only at minimum
+    budget = budget or AgentBudget()
+    paths = _paths(root, target)
+    intake = config.load_intake(paths)
+    plan = load_plan(paths)
+    cards = cards_mod.load_cards(root / "patterns" / "cards")
+    applicable = [c for c in cards if c.id in plan.applicable_cards]
+    task_ref = one_line(task_ref) or f"{role}:{now_iso()}"
+
+    with connect(root / "ledger.sqlite") as conn:
+        stale_marked = mark_stale_agent_runs(conn, paths.repo, older_than_sec=budget.stale_after_sec)
+        run_id = start_agent_run(conn, paths.repo, role, task_ref)
+        _event(
+            paths,
+            conn,
+            "agent.run.start",
+            f"run-{run_id}",
+            f"role={role} task_ref={task_ref} max_turns={budget.max_turns} max_wall_sec={budget.max_wall_sec}",
+        )
+    brief = render_role_brief(role=role, intake=intake, plan=plan, cards=applicable, paths=paths, excerpts=excerpts)
+    if context.strip():
+        brief += f"\n## Additional operator context (trusted)\n{context.strip()}\n"
+    brief_path = paths.briefs_dir / f"{role}-run-{run_id}.md"
+    brief_path.write_text(brief, encoding="utf-8")
+
+    started = time.monotonic()
+    timed_out = False
+    exit_code: int | None = None
+    stdout = ""
+    stderr = ""
+    status = "failed"
+    detail = ""
+    try:
+        result = backend.spawn(brief, role=role, timeout_sec=budget.max_wall_sec)
+        exit_code = int(result.exit_code)
+        stdout = str(result.stdout or "")
+        stderr = str(result.stderr or "")
+        status = "completed" if exit_code == 0 else "failed"
+        detail = f"exit_code={exit_code}"
+    except subprocess.TimeoutExpired as exc:
+        timed_out = True
+        status = "timed-out"
+        detail = f"wall-time budget exceeded ({budget.max_wall_sec}s); process killed"
+        for name, value in (("stdout", exc.stdout), ("stderr", exc.stderr)):
+            text = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else str(value or "")
+            if name == "stdout":
+                stdout = text
+            else:
+                stderr = text
+    except Exception as exc:  # backend failure does not corrupt ledger state
+        status = "failed"
+        detail = f"backend error: {type(exc).__name__}: {exc}"
+    duration = time.monotonic() - started
+    stdout = stdout[:MAX_AGENT_OUTPUT_CHARS]
+    stderr = stderr[:MAX_AGENT_OUTPUT_CHARS]
+
+    runs_dir = paths.base / "agent_runs"
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    artifact_path = runs_dir / f"run-{run_id}.md"
+    artifact_path.write_text(
+        "\n".join(
+            [
+                f"# Agent run {run_id} — {role}",
+                "",
+                f"- status: {status}",
+                f"- exit_code: {exit_code}",
+                f"- duration_sec: {duration:.3f}",
+                f"- task_ref: {task_ref}",
+                f"- tool_grant: {ROLE_GRANTS[role]}",
+                f"- detail: {detail}",
+                "",
+                "## stdout",
+                "```",
+                stdout.rstrip(),
+                "```",
+                "",
+                "## stderr",
+                "```",
+                stderr.rstrip(),
+                "```",
+                "",
+                "## brief",
+                "```markdown",
+                brief.rstrip(),
+                "```",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    with connect(root / "ledger.sqlite") as conn:
+        finish_agent_run(conn, run_id, status=status, exit_code=exit_code, detail=detail)
+        _event(
+            paths,
+            conn,
+            "agent.run.finish",
+            f"run-{run_id}",
+            f"status={status} exit_code={exit_code} stale_marked={stale_marked}",
+        )
+    return {
+        "run_id": run_id,
+        "role": role,
+        "status": status,
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "duration_sec": round(duration, 3),
+        "stdout": stdout,
+        "stderr": stderr,
+        "detail": detail,
+        "brief_path": str(brief_path),
+        "artifact_path": str(artifact_path),
+        "stale_marked": stale_marked,
+        "task_ref": task_ref,
+    }
+
+
+def mark_stale_agents(root: str | Path, target: str, *, older_than_sec: int = 3600) -> int:
+    root = config.require_initialized(root)
+    paths = _paths(root, target)
+    with connect(root / "ledger.sqlite") as conn:
+        marked = mark_stale_agent_runs(conn, paths.repo, older_than_sec=older_than_sec)
+        _event(paths, conn, "agent.stale", "agent_runs", f"marked={marked} older_than_sec={older_than_sec}")
+    return marked
+
+
+def list_agent_runs_for_target(root: str | Path, target: str) -> list[dict]:
+    root = config.require_initialized(root)
+    paths = _paths(root, target)
+    with connect(root / "ledger.sqlite") as conn:
+        return [dict(row) for row in list_agent_runs(conn, paths.repo)]

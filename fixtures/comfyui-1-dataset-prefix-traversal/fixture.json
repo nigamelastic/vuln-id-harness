@@ -1,0 +1,111 @@
+{
+  "name": "comfyui-1-dataset-prefix-traversal",
+  "description": "Replay of filed finding comfyui-1 / GHSA-fv5w-wpwg-gfw5: incomplete fix of CVE-2026-92816 — workflow-controlled filename_prefix in built-in dataset savers writes files outside the output directory (path traversal, CWE-22). Derived from cve-hunt-tracker submissions/comfyui-dataset-prefix-traversal.md; sanitized and self-contained.",
+  "intake": {
+    "repo": "Comfy-Org/ComfyUI",
+    "url": "https://github.com/Comfy-Org/ComfyUI",
+    "ecosystem": "pypi",
+    "default_branch": "main",
+    "audit_commit": "908b255",
+    "latest_tag": "v0.49.3",
+    "latest_release_commit": "",
+    "channel": "github-pvr",
+    "contact": "https://github.com/Comfy-Org/ComfyUI/security/advisories/new",
+    "policy_url": "https://github.com/Comfy-Org/ComfyUI/security/policy",
+    "cna": "GitHub (CNA-2019-0009)",
+    "cvss_version": "3.1",
+    "ai_disclosure": "true"
+  },
+  "surfaces": [
+    "parsers_files"
+  ],
+  "candidate": {
+    "title": "Incomplete fix of CVE-2026-92816: workflow-controlled `filename_prefix` in dataset savers writes files outside output directory",
+    "class": "CWE-22 Path Traversal (incomplete fix of CVE-2026-92816)",
+    "component": "comfy_extras/nodes_dataset.py:435-441,544,550-552 (save_images_to_folder / SaveImageTextDataSetToFolderNode)",
+    "source": "card-05",
+    "summary": "CVE-2026-92816 fixed folder_name traversal in the dataset save nodes by routing it through secure_subfolder_path(), but the same nodes still pass the workflow-controlled filename_prefix into save_images_to_folder() with no containment check. In the default overwrite mode os.path.join(output_dir, f'{prefix}_{idx:05d}.png') lets an absolute or ../ prefix escape output/, and caption files follow the same unvalidated join.",
+    "preconditions": "- Attacker position: attacker supplies a workflow that the local ComfyUI user loads/queues (untrusted community workflow).\n- Required config: default local ComfyUI install; built-in Save Image-Text (to Folder) node; no custom nodes/models/GPU needed.\n- Reachability: local UI/API workflow queue (default loopback).",
+    "root_cause": "The CVE-2026-92816 fix validated only folder_name via secure_subfolder_path(); filename_prefix is passed intact to save_images_to_folder(), where overwrite-branch os.path.join and the caption path have no is_within_directory / realpath containment check.",
+    "attacker_gain": "Arbitrary file write outside the expected output directory: a workflow writes attacker-controlled PNG and UTF-8 caption text files (fixed _00000 suffix) to any directory writable by the ComfyUI process, enabling file planting/overwrite outside output/ (integrity impact).",
+    "bypass": true
+  },
+  "lab": {
+    "command": [
+      "{python}",
+      "poc/test_dataset_prefix_traversal.py"
+    ],
+    "cwd": "labs/{finding_id}",
+    "poc_path": "labs/{finding_id}/poc/test_dataset_prefix_traversal.py",
+    "timeout_sec": 30
+  },
+  "poc_dir": "poc",
+  "observed_contains": [
+    "ESCAPED FILE: abs_pwn_00000.png outside=True",
+    "ESCAPED FILE: abs_pwn_00000.txt outside=True",
+    "ESCAPED FILE: rel_pwn_00000.png outside=True",
+    "FAILED: dataset saver wrote 4 file(s) outside output directory (abs + relative prefix)"
+  ],
+  "patch_file": "patch/comfyui-dataset-prefix-fix.patch",
+  "gate": {
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "confidence": "High",
+    "counterevidence": {
+      "strongest_case_against": "Requires the user to load and queue an untrusted workflow containing the built-in dataset save node; fixed _00000.png/_00000.txt suffix limits arbitrary existing-file overwrite; no direct RCE demonstrated.",
+      "rationale": "Deterministic local replica confirms absolute and ../../ filename_prefix escape into a sibling outside directory and write PNG + caption; filename_prefix code is identical at HEAD, v0.49.3 and v0.49.0; CVE-2026-92816 fix only covers folder_name.",
+      "severity_change": "Lower if maintainers consider untrusted-workflow loading out of scope; higher (matching CVE-2026-92816's 7.8) if arbitrary-location file placement is accepted as enabling startup/package modification; raise further if a pre-existing-file overwrite primitive is shown."
+    },
+    "cvss": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:N",
+    "cvss_justification": "AV:L (workflow runs locally in ComfyUI); AC:L (simple absolute/../ prefix in workflow JSON); PR:N; UI:R (victim user loads and queues the workflow); S:U; C:N; I:H (arbitrary attacker-controlled file placement outside output/: PNG + caption text); A:N. Conservative baseline; maintainers may apply CVE-2026-92816's 7.8 premise.",
+    "cvss_anchors": "Project anchor: CVE-2026-92816 (same node/feature, folder_name path escape) cited by VulnCheck as CVSS 3.1 7.8 / CVSS 4.0 8.5 for the same write-outside-output primitive. Using the conservative local-vector baseline 5.5 (AV:L/UI:R) because the workflow is loaded locally; delta explained.",
+    "cvss_checks": "Rejected: High without UI:R (user must queue a crafted workflow); rejected Critical (no code execution demonstrated; fixed _00000 suffix limits targeted overwrite); integrity only (no confidentiality/availability impact shown).",
+    "verifier_verdict": "Independent verifier re-ran the local replica on cited commit 908b255 and latest release tag v0.49.3: absolute and relative prefixes wrote files outside output/ (4 escaped files); in-output control save works; patched containment check raises ValueError and blocks escapes; verdict: confirmed.",
+    "novelty": {
+      "queries": [
+        "repo:Comfy-Org/ComfyUI SaveImageTextDataSetToFolder",
+        "repo:Comfy-Org/ComfyUI save_images_to_folder",
+        "repo:Comfy-Org/ComfyUI filename_prefix traversal dataset",
+        "repos/Comfy-Org/ComfyUI/security-advisories (4 public advisories reviewed)",
+        "OSV/NVD: ComfyUI filename_prefix dataset saver; CVE-2026-92816",
+        "cve-hunt-tracker local findings dataset"
+      ],
+      "matches": "CVE-2026-92816 (GHSA/PR #14807: folder_name fix via secure_subfolder_path) is the incomplete fix being bypassed, not a duplicate; PRs #15277/#14166/#14167 cover other paths; open issues #12285/#13742 are symlink/endpoint issues; none covers filename_prefix in dataset savers",
+      "assessment": "Explicit incomplete-fix bypass of CVE-2026-92816: the CVE fix patched only folder_name, while the identical vulnerable filename_prefix join survives at HEAD and v0.49.3/v0.49.0.",
+      "checked_at": "2026-12-22"
+    },
+    "patch": "patch/comfyui-dataset-prefix-fix.patch",
+    "regression_result": "Direct node PoC on HEAD 908b255/v0.50.0: 4 failed (escaped files) / 1 passed; patched: 5 passed; tests-unit/security_test suite 50 passed.",
+    "disposition": "finding",
+    "fix_verification": {
+      "original": "CVE-2026-92816 fix (PR #14807): secure_subfolder_path() must keep dataset saver writes inside the selected output directory; intended invariant: no file written outside output/<folder_name>.",
+      "retest": "PoC re-run on fixed code: absolute prefix, ../../ prefix, increment trailing-slash trick and symlink escape all blocked (ValueError: Saving files outside the output folder is not allowed.); 5/5 regression tests pass.",
+      "adjacent": "Tried absolute prefix, relative ../../ prefix, increment-mode 'a/../..//' trailing-slash prefix, symlink subfolder escape, and legitimate in-output prefix; all four escapes blocked, legitimate save/caption intact.",
+      "depth": "root-cause",
+      "verdict": "incomplete-fix confirmed; patch verified"
+    }
+  },
+  "expected": {
+    "status": "FINDING",
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "cvss": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:N",
+    "advisory": "GHSA-fv5w-wpwg-gfw5",
+    "report_sections": 10,
+    "handoff_files": [
+      "REPORT.md",
+      "PATCH.diff",
+      "CHECKLIST.md",
+      "SUBMISSION-STEPS.md",
+      "metadata.json"
+    ]
+  }
+}

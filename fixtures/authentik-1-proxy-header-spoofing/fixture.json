@@ -1,0 +1,103 @@
+{
+  "name": "authentik-1-proxy-header-spoofing",
+  "description": "Replay of filed finding authentik-1 / GHSA-85w3-whqc-8x95: Proxy Outpost forwards client-supplied X-authentik-* / underscore headers on unauthenticated allowlisted requests (header spoofing, CWE-345). Derived from cve-hunt-tracker submissions/authentik-proxy-header-spoofing.md; sanitized and self-contained.",
+  "intake": {
+    "repo": "goauthentik/authentik",
+    "url": "https://github.com/goauthentik/authentik",
+    "ecosystem": "go",
+    "default_branch": "main",
+    "audit_commit": "e3adcabb1797e3c59a855262bcaacd797835c425",
+    "latest_tag": "version/2026.11.1",
+    "latest_release_commit": "23810d7",
+    "channel": "github-pvr",
+    "contact": "https://github.com/goauthentik/authentik/security/advisories/new",
+    "policy_url": "https://github.com/goauthentik/authentik/security/policy",
+    "cna": "GitHub (CNA-2019-0009)",
+    "cvss_version": "3.1",
+    "ai_disclosure": "true"
+  },
+  "surfaces": [
+    "web_sessions"
+  ],
+  "candidate": {
+    "title": "Proxy Outpost forwards client-supplied X-authentik-* / underscore headers on unauthenticated allowlisted requests",
+    "class": "CWE-345 Insufficient Verification of Data Authenticity (header spoofing)",
+    "component": "src/outpost/proxy/application/handlers/proxy.rs:26-48,72 (add_upstream_headers only in authenticated branch)",
+    "source": "card-01",
+    "summary": "The Proxy Outpost's header sanitisation (add_upstream_headers / remove_underscore_headers) runs only inside the authenticated claims branch. When claims is None but the path matches skip_path_regex (Unauthenticated Paths/URLs), requests are proxied to upstream without removing client X-authentik-* or underscore headers, so upstream apps trusting those headers receive attacker-controlled identity/group values.",
+    "preconditions": "- Attacker position: unauthenticated remote attacker.\n- Required config: Proxy provider in ProxyMode::Proxy with Unauthenticated Paths/URLs (skip_path_regex) configured.\n- Reachability: remote request to an auth-exempt path on the proxy.",
+    "root_cause": "app.add_upstream_headers() and remove_underscore_headers() are only called inside `if let Some(claims) = claims`; the unauthenticated-but-allowlisted branch proceeds straight to reverse_proxy::call() with no outer middleware sanitising inbound headers.",
+    "attacker_gain": "Identity/group spoofing: upstream apps that trust X-Authentik-Username / X-Authentik-Groups (or underscore variants treated like dash headers by nginx/CGI/PHP) receive attacker-supplied identity and group values on auth-exempt paths, enabling authentication/authorization bypass.",
+    "bypass": false
+  },
+  "lab": {
+    "command": [
+      "{python}",
+      "poc/test_proxy_header_forward.py"
+    ],
+    "cwd": "labs/{finding_id}",
+    "poc_path": "labs/{finding_id}/poc/test_proxy_header_forward.py",
+    "timeout_sec": 30
+  },
+  "poc_dir": "poc",
+  "observed_contains": [
+    "header: X-Authentik-Username: attacker",
+    "header: X-Authentik-Groups: admins",
+    "header: X_authentik_email: evil@example.com",
+    "FAILED: identity/underscore headers forwarded on auth-exempt path: X-Authentik-Username, X-Authentik-Groups, X_authentik_email"
+  ],
+  "patch_file": "patch/authentik_candidate1_fix.patch",
+  "gate": {
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "confidence": "High",
+    "counterevidence": {
+      "strongest_case_against": "Requires Unauthenticated Paths/URLs (skip_path_regex) to be configured and an upstream app that trusts X-authentik-* / X_authentik_* headers; authenticated requests are unaffected.",
+      "rationale": "Deterministic local handler replica shows the client-supplied identity headers reach the upstream on /public/ while the authenticated control overwrites username and drops underscore headers; observed on cited main and release 2026.11.1.",
+      "severity_change": "Lower if no auth-exempt paths are configured or upstream strips X-authentik-* headers; raise if an upstream admin-only route is auth-exempt and trusts the headers."
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:N",
+    "cvss_justification": "AV:N (network request to proxy); AC:H (requires unauthenticated allowlisted path configuration and an upstream trusting the headers); PR:N (unauthenticated); UI:N; S:C (identity asserted spans into upstream app scope); C:H/I:H (identity/group spoofing enables upstream data access and modification); A:N. Matches authentik's own vector for related proxy-allowlist bypass GHSA-j3px-vjgh-6p6f.",
+    "cvss_anchors": "Project anchor: authentik GHSA-j3px-vjgh-6p6f (proxy path-normalization auth bypass) used CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:N = 8.7 High. Same vector and class family (proxy allowlist/auth boundary), delta none.",
+    "cvss_checks": "Rejected: Critical (requires skip_path_regex configured and upstream trusting headers; AC:H); rejected Low/Medium (identity spoofing can bypass upstream auth/authz fully when trusted); no theoretical RCE claimed.",
+    "verifier_verdict": "Independent verifier re-ran the local PoC against a local upstream listener on the cited commit and release tag: spoofed headers observed; authenticated control overwrites and strips underscore headers; patched sanitizer blocks all three; verdict: confirmed.",
+    "novelty": {
+      "queries": [
+        "repo:goauthentik/authentik remove_underscore_headers",
+        "repo:goauthentik/authentik skip_path_regex X-authentik spoof",
+        "repos/goauthentik/authentik/security-advisories (published advisories reviewed)",
+        "OSV/NVD package authentik: allowlisted path header spoof",
+        "cve-hunt-tracker local findings dataset"
+      ],
+      "matches": "none — prior PR #17650 (Oct 2025) dropped underscore headers in older implementation; related context GHSA-j3px-vjgh-6p6f (proxy path-normalization bypass) and GHSA-hp5v-fgcf-jhrh (hop-by-hop request smuggling); no matching report for auth-exempt header forwarding",
+      "assessment": "Novel sibling-gap: the header sanitisation fix exists only in the authenticated branch; no public advisory or issue describes forwarding spoofed X-authentik-*/underscore headers on skip_path_regex paths.",
+      "checked_at": "2026-12-22"
+    },
+    "patch": "patch/authentik_candidate1_fix.patch",
+    "regression_result": "Handler-level Rust tests: unpatched proof shows spoofed headers forwarded; patched sanitize_inbound_headers drops them; proxy test suite 109 passed, 0 failed.",
+    "disposition": "finding"
+  },
+  "expected": {
+    "status": "FINDING",
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:H/I:H/A:N",
+    "advisory": "GHSA-85w3-whqc-8x95",
+    "report_sections": 10,
+    "handoff_files": [
+      "REPORT.md",
+      "PATCH.diff",
+      "CHECKLIST.md",
+      "SUBMISSION-STEPS.md",
+      "metadata.json"
+    ]
+  }
+}

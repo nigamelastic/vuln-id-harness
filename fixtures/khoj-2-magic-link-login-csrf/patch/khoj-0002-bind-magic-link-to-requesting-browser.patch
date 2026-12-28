@@ -1,0 +1,38 @@
+diff --git a/src/khoj/routers/auth.py b/src/khoj/routers/auth.py
+index 2bb1098b..1b872c08 100644
+--- a/src/khoj/routers/auth.py
++++ b/src/khoj/routers/auth.py
+@@ -1,5 +1,7 @@
+ import asyncio
+ import datetime
++import hashlib
++import hmac
+ import logging
+ import os
+ from typing import Optional
+@@ -146,8 +148,10 @@ async def login_magic_link(
+     if not user:
+         raise HTTPException(status_code=404, detail="Invalid email address. Please fix before trying again.")
+ 
+-    # Send email with magic link
++    # Send email with magic link. Bind the emitted code to this browser session so a
++    # magic link requested by an attacker cannot sign a victim into the attacker's account.
+     unique_id = user.email_verification_code
++    request.session["magic_link_code_hash"] = hashlib.sha256(f"{user.email}:{unique_id}".encode()).hexdigest()
+     await send_magic_link_email(user.email, unique_id, get_configured_base_url())
+     if is_new:
+         update_telemetry_state(
+@@ -167,6 +171,13 @@ async def sign_in_with_magic_link(request: Request, code: str, email: str):
+     if not user:
+         return Response(status_code=401)
+ 
++    expected_hash = request.session.get("magic_link_code_hash")
++    code_hash = hashlib.sha256(f"{user.email}:{code}".encode()).hexdigest()
++    if not expected_hash or not hmac.compare_digest(code_hash, expected_hash):
++        logger.warning("Magic link sign-in attempted outside the browser that requested it")
++        return Response(status_code=403)
++    request.session.pop("magic_link_code_hash", None)
++
+     if code_is_expired:
+         request.session["user"] = {}
+         return Response(status_code=403)

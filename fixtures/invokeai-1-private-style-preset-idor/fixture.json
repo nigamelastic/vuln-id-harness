@@ -1,0 +1,104 @@
+{
+  "name": "invokeai-1-private-style-preset-idor",
+  "description": "Replay of filed finding invokeai-1 / GHSA-qqgq-3rm6-vf82: PromptTemplateInvocation discloses another user's private style preset in multiuser mode (CWE-639/863 IDOR). Derived from cve-hunt-tracker submissions/invokeai-prompt-template-style-preset-idor.md; sanitized and self-contained.",
+  "intake": {
+    "repo": "invoke-ai/InvokeAI",
+    "url": "https://github.com/invoke-ai/InvokeAI",
+    "ecosystem": "pypi",
+    "default_branch": "main",
+    "audit_commit": "8adf6f21b26d5a4ef9f2eb53fcafe9e02bded5b3",
+    "latest_tag": "v7.0.1",
+    "latest_release_commit": "2d092447",
+    "channel": "email",
+    "contact": "security@invoke.ai",
+    "policy_url": "https://github.com/invoke-ai/InvokeAI/security/policy",
+    "cna": "GitHub (CNA-2019-0009)",
+    "cvss_version": "3.1",
+    "ai_disclosure": "true"
+  },
+  "surfaces": [
+    "web_sessions"
+  ],
+  "candidate": {
+    "title": "PromptTemplateInvocation discloses another user's private style preset in multiuser mode",
+    "class": "CWE-639 / CWE-863 Authorization Bypass Through User-Controlled Key (IDOR)",
+    "component": "invokeai/app/invocations/prompt_template.py:53-67 (PromptTemplateInvocation.invoke)",
+    "source": "card-02",
+    "summary": "PromptTemplateInvocation.invoke() fetches the referenced style preset from the unscoped style_preset_records store and renders its positive/negative prompt templates into node output without checking whether the queueing user may read that record. In multiuser mode a non-admin user can enqueue a graph referencing another user's private style preset ID (exposed in shared workflows/images) and read its full template text, while the REST layer correctly returns 403.",
+    "preconditions": "- Attacker position: any authenticated non-administrator user in multiuser mode.\n- Required config: multiuser mode (default since v7.0.0); victim has a private style preset and shared a workflow/image referencing it (ID is not a secret).\n- Reachability: remote HTTP API/queue node execution.",
+    "root_cause": "PromptTemplateInvocation.invoke() reads style_preset_records by id with no ownership/public/default check, unlike the REST _assert_preset_read policy and sibling nodes TextLLMWithPresetInvocation/CallSavedWorkflowInvocation.",
+    "attacker_gain": "Cross-user private data disclosure (IDOR): a non-admin user reads another account's private style preset positive/negative prompt templates (user-authored content/proprietary prompt engineering) via the prompt_template node output.",
+    "bypass": false
+  },
+  "lab": {
+    "command": [
+      "{python}",
+      "poc/test_prompt_template_preset_idor.py"
+    ],
+    "cwd": "labs/{finding_id}",
+    "poc_path": "labs/{finding_id}/poc/test_prompt_template_preset_idor.py",
+    "timeout_sec": 30
+  },
+  "poc_dir": "poc",
+  "observed_contains": [
+    "REST read as bob -> 403 Forbidden",
+    "LEAKED positive_prompt='a fox, ALICE-PRIVATE-STYLE-TEMPLATE-SENTINEL'",
+    "LEAKED negative_prompt='bad negative ALICE-PRIVATE-STYLE-TEMPLATE-SENTINEL'",
+    "FAILED: private style preset disclosed to non-owner via prompt_template node"
+  ],
+  "patch_file": "patch/invokeai-prompt-template-style-preset-idor-fix.patch",
+  "gate": {
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "confidence": "High",
+    "counterevidence": {
+      "strongest_case_against": "Requires multiuser mode and knowledge of the victim preset ID (not secret when a workflow/image referencing it is shared); impact limited to template text disclosure and reuse, no write/account compromise.",
+      "rationale": "Deterministic local replica: REST read as Bob returns 403, prompt_template invocation as Bob returns Alice's private sentinel templates in output; owner/public control access works; identical code at v7.0.1 and HEAD.",
+      "severity_change": "Lower if multiuser mode is disabled (single-user default in older versions) or all presets are public; raise if combined with write/change access or additional private object types."
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N",
+    "cvss_justification": "AV:N (HTTP API queue); AC:L (deterministic request; preset id obtainable from shared workflow/image metadata); PR:L (any authenticated non-admin); UI:N; S:U; C:L (confidential template text only); I:N; A:N. 4.3 Medium.",
+    "cvss_anchors": "Project anchor: InvokeAI filed report calibration: Medium 4.3 (AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N); REST policy treats preset id as an authorization key; sibling TextLLMWithPreset enforces same check. If maintainers consider obtaining the ID high-complexity the same impact is 3.1 Low (AC:H) — noted as delta.",
+    "cvss_checks": "Rejected: High (only template text, no write or account access; C:L); rejected Info (real cross-user confidentiality breach demonstrated); scope unchanged.",
+    "verifier_verdict": "Independent verifier re-ran the local PoC on cited commit 8adf6f2 and release v7.0.1: Bob's invocation returns Alice's private style preset positive/negative sentinels while REST read returns 403; patched invocation raises ValueError and owner/public access remains; verdict: confirmed.",
+    "novelty": {
+      "queries": [
+        "repo:invoke-ai/InvokeAI PromptTemplateInvocation",
+        "repo:invoke-ai/InvokeAI style_preset_id authorization",
+        "repo:invoke-ai/InvokeAI prompt_template style preset idor",
+        "repos/invoke-ai/InvokeAI/security-advisories (published advisories reviewed)",
+        "OSV/NVD package invokeai: style preset prompt template IDOR",
+        "cve-hunt-tracker local findings dataset"
+      ],
+      "matches": "none — no public issue, PR, or advisory covers PromptTemplateInvocation losing the style preset authorization check; sibling nodes TextLLMWithPresetInvocation and CallSavedWorkflowInvocation already implement the equivalent policy",
+      "assessment": "Novel sibling-node gap: REST API and sibling invocation nodes enforce _assert_preset_read; PromptTemplateInvocation was missed.",
+      "checked_at": "2026-12-23"
+    },
+    "patch": "patch/invokeai-prompt-template-style-preset-idor-fix.patch",
+    "regression_result": "Local PoC: vulnerable prints LEAKED positive/negative ALICE-PRIVATE-STYLE-TEMPLATE-SENTINEL; patched raises ValueError('The selected style preset ... is not accessible to this user.') while owner and public preset reads still pass.",
+    "disposition": "finding"
+  },
+  "expected": {
+    "status": "FINDING",
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N",
+    "advisory": "GHSA-qqgq-3rm6-vf82",
+    "report_sections": 10,
+    "handoff_files": [
+      "REPORT.md",
+      "PATCH.diff",
+      "CHECKLIST.md",
+      "SUBMISSION-STEPS.md",
+      "metadata.json"
+    ]
+  }
+}

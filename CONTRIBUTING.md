@@ -39,6 +39,7 @@ Optional: `make fmt` auto-formats and fixes lint.
   dup-check, report/handoff, replay, cards loader, briefs/agents)
 - `src/vidh/seed/` — bundled seed pattern cards + README
 - `fixtures/` — offline replay fixtures (sanitized copies of filed findings)
+- `docs/` — operator guides (run an audit, triage a candidate, add a card/fixture)
 - `templates/` — finding/report/card/brief/state templates
 - `tests/` — pytest suite (unit, safety, negative, CLI, replay)
 - `README.md`, `METHODOLOGY.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `BUILDER-AGENTS.md` —

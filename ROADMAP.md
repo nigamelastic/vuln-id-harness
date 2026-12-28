@@ -6,6 +6,8 @@ with a working, tested increment committed to git. The harness is **identificati
 
 ## Phase 0 — Project skeleton (foundation)
 
+**Status:** ✅ Complete (v0.1.0).
+
 **Goal:** a runnable, testable Python project with the safety rails baked in from day one.
 
 Deliverables:
@@ -28,6 +30,8 @@ Acceptance criteria:
 - A deliberately-added forbidden submission call makes the grep-gate fail.
 
 ## Phase 1 — MVP: single-target, end-to-end replay of a known finding
+
+**Status:** ✅ Complete (v0.1.0; 8 offline replay fixtures as of v0.2.0).
 
 **Goal:** prove the pipeline on a real, already-filed finding (ground truth from
 `cve-hunt-tracker/tracking/FINDINGS.md`). This is the most important phase.
@@ -66,6 +70,8 @@ Acceptance criteria:
 
 ## Phase 2 — Pattern library & the full candidate pipeline
 
+**Status:** ✅ Complete (v0.1.0).
+
 **Goal:** make the second-pass pattern library a first-class, enforced part of every audit.
 
 Deliverables:
@@ -93,6 +99,14 @@ Acceptance criteria:
 
 ## Phase 3 — Agent orchestration & fresh-context roles
 
+**Status:** ◐ Implemented in v0.2.0 as a safe, operator-driven runtime: role briefs with
+untrusted-input quarantine, `AgentBackend` + `SubprocessBackend` (host agent CLI on stdin),
+fresh context per spawned process, `AgentBudget` (max turns, wall-clock kill, stale-run
+marking), ledger `agent_runs` + artifacts, least-privilege tool allowlists (`report-writer`
+has no shell/network), prompt-injection canary tests, and `vidh agent run/runs/grants`.
+Running a full sweep/verify loop still requires the operator to connect a capable host
+agent CLI (`--backend-cmd` / `$VIDH_AGENT_CMD`); no bundled LLM.
+
 **Goal:** automate the judgmental steps with role-scoped agents, Decepticon-style, without
 losing determinism or safety.
 
@@ -116,6 +130,12 @@ Acceptance criteria:
   instructions (untrusted envelope test).
 
 ## Phase 4 — Scale, polish, and operator workflow
+
+**Status:** ◐ Implemented in v0.2.0: multi-target audit queue with atomic claim/lock and
+isolated workspaces (`vidh audit enqueue|next|queue`), read-only `ledger sync --online`,
+`export findings`, 8 replay fixtures covering 8 CWE classes, lab helpers (`vidh lab init`
+with localhost-only compose starter + two synthetic identities + PoC scaffold), metadata
+canary in the lab runner, and operator docs in `docs/`.
 
 **Goal:** make it usable across many targets with low operator friction.
 

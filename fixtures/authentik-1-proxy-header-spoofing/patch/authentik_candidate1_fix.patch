@@ -1,0 +1,185 @@
+diff --git a/src/outpost/proxy/application/handlers/mod.rs b/src/outpost/proxy/application/handlers/mod.rs
+index 71da6b4..219c109 100644
+--- a/src/outpost/proxy/application/handlers/mod.rs
++++ b/src/outpost/proxy/application/handlers/mod.rs
+@@ -790,4 +790,79 @@ mod tests {
+ 
+         assert!(allowed.is_empty(), "allowlisted: {allowed:#?}");
+     }
++
++    #[tokio::test]
++    async fn unauthenticated_allowlisted_request_drops_client_identity_headers() {
++        use tokio::io::{AsyncReadExt, AsyncWriteExt};
++        use tokio::net::TcpListener;
++
++        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
++        let addr = listener.local_addr().expect("addr");
++        let (tx, rx) = tokio::sync::oneshot::channel::<String>();
++        tokio::spawn(async move {
++            let (mut socket, _) = listener.accept().await.expect("accept");
++            let mut buf = vec![0u8; 8192];
++            let mut req = Vec::new();
++            loop {
++                let n = socket.read(&mut buf).await.expect("read");
++                if n == 0 {
++                    break;
++                }
++                req.extend_from_slice(&buf[..n]);
++                if req.windows(4).any(|w| w == b"\r\n\r\n") {
++                    break;
++                }
++            }
++            let _ = tx.send(String::from_utf8_lossy(&req).to_string());
++            let _ = socket
++                .write_all(
++                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
++                )
++                .await;
++        });
++
++        let mut app = application(ProxyMode::Proxy, "^/public(/.*)?$");
++        Arc::get_mut(&mut app)
++            .expect("unique")
++            .provider
++            .internal_host = Some(format!("http://{addr}"));
++
++        let request = Request::builder()
++            .uri("/public/")
++            .header("x-authentik-username", "attacker")
++            .header("x-authentik-groups", "admins")
++            .header("x_authentik_email", "evil@example.com")
++            .header("x-custom-app", "keep")
++            .body(Body::empty())
++            .expect("request");
++
++        let response = proxy::handle(
++            State(Arc::clone(&app)),
++            ClientIp(Ipv4Addr::LOCALHOST.into()),
++            Host("app.example.com".to_owned()),
++            request,
++        )
++        .await
++        .expect("response");
++        assert_eq!(response.status(), StatusCode::OK);
++
++        let raw = rx.await.expect("upstream request");
++        let lower = raw.to_ascii_lowercase();
++        assert!(
++            !lower.contains("x-authentik-username:"),
++            "client-supplied x-authentik-username reached upstream: {raw}"
++        );
++        assert!(
++            !lower.contains("x-authentik-groups:"),
++            "client-supplied x-authentik-groups reached upstream: {raw}"
++        );
++        assert!(
++            !lower.contains("x_authentik_email:"),
++            "client-supplied underscore header reached upstream: {raw}"
++        );
++        assert!(
++            lower.contains("x-custom-app: keep"),
++            "unrelated header was dropped: {raw}"
++        );
++    }
+ }
+diff --git a/src/outpost/proxy/application/handlers/proxy.rs b/src/outpost/proxy/application/handlers/proxy.rs
+index 9afa27c..fd262e3 100644
+--- a/src/outpost/proxy/application/handlers/proxy.rs
++++ b/src/outpost/proxy/application/handlers/proxy.rs
+@@ -14,7 +14,7 @@ use tokio::time::Instant;
+ use tracing::{instrument, warn};
+ use url::Url;
+ 
+-use crate::outpost::proxy::{application::Application, error_page, reverse_proxy};
++use crate::outpost::proxy::{application::Application, error_page, headers, reverse_proxy};
+ 
+ #[instrument(skip_all, fields(user = tracing::field::Empty))]
+ pub(crate) async fn handle(
+@@ -23,6 +23,10 @@ pub(crate) async fn handle(
+     Host(forwarded_host): Host,
+     mut request: Request,
+ ) -> Result<Response> {
++    // Always drop client-supplied authentik identity and underscore headers before proxying,
++    // including on unauthenticated allowlisted paths where add_upstream_headers is not called.
++    headers::sanitize_inbound_headers(request.headers_mut());
++
+     let auth = app.check_auth(request.headers()).await;
+     let claims = auth.as_ref().map(|authed| &authed.claims);
+ 
+diff --git a/src/outpost/proxy/headers.rs b/src/outpost/proxy/headers.rs
+index d5ce40e..268a2c9 100644
+--- a/src/outpost/proxy/headers.rs
++++ b/src/outpost/proxy/headers.rs
+@@ -87,6 +87,27 @@ pub(crate) fn remove_underscore_headers(headers: &mut HeaderMap) {
+     }
+ }
+ 
++/// Drop client-supplied headers that could be confused with authentik's own identity headers.
++///
++/// Removes every header whose name contains an underscore (which upstreams such as nginx or
++/// CGI/PHP may treat like a dash) as well as every `X-authentik-*` header, so a client cannot
++/// spoof identity values on requests that are forwarded without authentication (allowlisted
++/// paths). Authenticated requests get trusted values re-injected afterwards by
++/// [`Application::add_upstream_headers`].
++pub(crate) fn sanitize_inbound_headers(headers: &mut HeaderMap) {
++    let stale: Vec<HeaderName> = headers
++        .keys()
++        .filter(|name| {
++            let name = name.as_str();
++            name.contains('_') || name.starts_with("x-authentik-")
++        })
++        .cloned()
++        .collect();
++    for name in stale {
++        headers.remove(&name);
++    }
++}
++
+ impl Application {
+     /// Inject the authenticated user's headers into an upstream request.
+     ///
+@@ -142,7 +163,10 @@ mod tests {
+     use axum::http::{HeaderMap, HeaderName, HeaderValue, header::AUTHORIZATION};
+     use serde_json::json;
+ 
+-    use super::{basic_auth_header, remove_underscore_headers, set_upstream_authorization};
++    use super::{
++        basic_auth_header, remove_underscore_headers, sanitize_inbound_headers,
++        set_upstream_authorization,
++    };
+     use crate::outpost::proxy::claims::{Claims, ProxyClaims};
+ 
+     fn provider() -> ProxyOutpostConfig {
+@@ -335,4 +359,32 @@ mod tests {
+         assert!(!headers.contains_key("x_trace_token"));
+         assert!(headers.contains_key("x-normal"));
+     }
++
++    #[test]
++    fn sanitize_inbound_headers_drops_authentik_and_underscore_headers() {
++        let mut headers = HeaderMap::new();
++        headers.insert(
++            HeaderName::from_static("x-authentik-username"),
++            HeaderValue::from_static("attacker"),
++        );
++        headers.insert(
++            HeaderName::from_static("x-authentik-groups"),
++            HeaderValue::from_static("admins"),
++        );
++        headers.insert(
++            HeaderName::from_static("x_authentik_email"),
++            HeaderValue::from_static("evil@example.com"),
++        );
++        headers.insert(
++            HeaderName::from_static("x-custom-app"),
++            HeaderValue::from_static("keep"),
++        );
++
++        sanitize_inbound_headers(&mut headers);
++
++        assert!(!headers.contains_key("x-authentik-username"));
++        assert!(!headers.contains_key("x-authentik-groups"));
++        assert!(!headers.contains_key("x_authentik_email"));
++        assert_eq!(headers.get("x-custom-app").unwrap(), "keep");
++    }
+ }

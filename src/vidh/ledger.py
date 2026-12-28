@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS findings (
   confidence TEXT,
   cvss TEXT,
   file_path TEXT,
+  advisory_url TEXT,
+  external_state TEXT,
   created_at TEXT,
   updated_at TEXT
 );
@@ -79,6 +81,25 @@ CREATE TABLE IF NOT EXISTS events (
   repo TEXT,
   ref TEXT,
   detail_json TEXT
+);
+CREATE TABLE IF NOT EXISTS audit_queue (
+  repo TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'queued',
+  worker TEXT,
+  claimed_at TEXT,
+  added_at TEXT,
+  note TEXT
+);
+CREATE TABLE IF NOT EXISTS agent_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo TEXT,
+  role TEXT,
+  task_ref TEXT,
+  status TEXT,
+  started_at TEXT,
+  finished_at TEXT,
+  exit_code INTEGER,
+  detail TEXT
 );
 """
 
@@ -169,12 +190,14 @@ def upsert_finding(
     conn.execute(
         """
         INSERT INTO findings
-          (id, repo, audit_id, status, class, component, confidence, cvss, file_path, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (id, repo, audit_id, status, class, component, confidence, cvss, file_path,
+           advisory_url, external_state, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           repo=excluded.repo, audit_id=excluded.audit_id, status=excluded.status, class=excluded.class,
           component=excluded.component, confidence=excluded.confidence, cvss=excluded.cvss,
-          file_path=excluded.file_path, updated_at=excluded.updated_at
+          file_path=excluded.file_path, advisory_url=excluded.advisory_url,
+          external_state=excluded.external_state, updated_at=excluded.updated_at
         """,
         (
             meta.id,
@@ -186,6 +209,8 @@ def upsert_finding(
             meta.confidence,
             meta.cvss,
             file_path,
+            meta.advisory_url,
+            meta.external_state,
             meta.created_at or now_iso(),
             meta.updated_at or now_iso(),
         ),
@@ -274,3 +299,98 @@ def record_audit_event(
     add_event(conn, actor=actor, action=action, repo=repo, ref=ref, detail=detail)
     jpath = journal_path or (Path(root) / "journal.md")
     append_journal(jpath, actor=actor, action=action, target=repo, ref=ref, detail=detail)
+
+
+# --------------------------------------------------------------------------- audit queue
+
+
+def queue_add(conn: sqlite3.Connection, repo: str, note: str = "") -> str:
+    """Enqueue a target; returns the resulting status. Existing entries keep their status."""
+    row = conn.execute("SELECT status FROM audit_queue WHERE repo=?", (repo,)).fetchone()
+    if row:
+        return str(row["status"])
+    conn.execute(
+        "INSERT INTO audit_queue (repo, status, added_at, note) VALUES (?, 'queued', ?, ?)",
+        (repo, now_iso(), note),
+    )
+    conn.commit()
+    return "queued"
+
+
+def queue_list(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return list(conn.execute("SELECT * FROM audit_queue ORDER BY added_at, repo").fetchall())
+
+
+def queue_claim_next(conn: sqlite3.Connection, worker: str) -> sqlite3.Row | None:
+    """Atomically claim the oldest queued target (BEGIN IMMEDIATE prevents double-claim)."""
+    prev_isolation = conn.isolation_level
+    conn.isolation_level = None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM audit_queue WHERE status='queued' ORDER BY added_at, repo LIMIT 1").fetchone()
+        if row is None:
+            conn.execute("COMMIT")
+            return None
+        conn.execute(
+            "UPDATE audit_queue SET status='claimed', worker=?, claimed_at=? WHERE repo=? AND status='queued'",
+            (worker, now_iso(), row["repo"]),
+        )
+        claimed = conn.execute("SELECT * FROM audit_queue WHERE repo=?", (row["repo"],)).fetchone()
+        conn.execute("COMMIT")
+        return claimed
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.isolation_level = prev_isolation
+
+
+def queue_release(conn: sqlite3.Connection, repo: str, *, complete: bool = False) -> bool:
+    new_status = "done" if complete else "queued"
+    cur = conn.execute(
+        "UPDATE audit_queue SET status=?, worker=NULL, claimed_at=NULL WHERE repo=? AND status != 'done'",
+        (new_status, repo),
+    )
+    conn.commit()
+    return cur.rowcount > 0
+
+
+# --------------------------------------------------------------------------- agent runs
+
+
+def start_agent_run(conn: sqlite3.Connection, repo: str, role: str, task_ref: str) -> int:
+    cur = conn.execute(
+        "INSERT INTO agent_runs (repo, role, task_ref, status, started_at) VALUES (?, ?, ?, 'running', ?)",
+        (repo, role, task_ref, now_iso()),
+    )
+    conn.commit()
+    return int(cur.lastrowid)
+
+
+def finish_agent_run(
+    conn: sqlite3.Connection, run_id: int, *, status: str, exit_code: int | None, detail: str = ""
+) -> None:
+    conn.execute(
+        "UPDATE agent_runs SET status=?, exit_code=?, detail=?, finished_at=? WHERE id=?",
+        (status, exit_code, detail, now_iso(), run_id),
+    )
+    conn.commit()
+
+
+def list_agent_runs(conn: sqlite3.Connection, repo: str) -> list[sqlite3.Row]:
+    return list(conn.execute("SELECT * FROM agent_runs WHERE repo=? ORDER BY id", (repo,)).fetchall())
+
+
+def mark_stale_agent_runs(conn: sqlite3.Connection, repo: str, *, older_than_sec: int = 3600) -> int:
+    """Mark running agent runs started more than *older_than_sec* ago as stale (kill/mark-stale path)."""
+    from datetime import UTC, datetime, timedelta
+
+    cutoff = (datetime.now(UTC) - timedelta(seconds=older_than_sec)).replace(microsecond=0).isoformat()
+    cur = conn.execute(
+        "UPDATE agent_runs SET status='stale', finished_at=?, "
+        "detail=COALESCE(NULLIF(detail,''), 'marked stale: exceeded wall-time budget') "
+        "WHERE repo=? AND status='running' AND started_at < ?",
+        (now_iso(), repo, cutoff),
+    )
+    conn.commit()
+    return int(cur.rowcount)

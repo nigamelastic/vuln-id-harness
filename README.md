@@ -1,268 +1,311 @@
-# vuln-id-harness — Autonomous Vulnerability-Identification Harness for Open-Source Targets
+# vuln-id-harness (`vidh`)
 
-**Status: v0.1.0 implementation.** Phase 0 (foundation + safety rails), Phase 1 (MVP
-end-to-end replay pipeline), and Phase 2 (pattern library + candidate disciplines) are
-implemented and tested. Phase 3/4 items are partially built as scaffolding; see
-[Implementation status](#implementation-status) and `CHANGELOG.md`.
+**An autonomous vulnerability-identification harness for open-source projects.**
 
-`vidh` takes an open-source target (a GitHub repo with a published security process) and
-drives it through a repeatable, evidence-driven pipeline that **identifies real, novel,
-high-impact vulnerabilities** and produces filing-ready reports — with a human in the
-loop for every external action.
+`vidh` takes a GitHub repository, helps you hunt for real security bugs with a repeatable,
+evidence-driven process, and turns the strongest candidates into filing-ready reports.
 
-The system is inspired by BitterSecurity's
-[Decepticon](https://github.com/BitterSecurity/Decepticon) (an autonomous red-team agent),
-but scoped down to **identification only**:
+It stops at the report. **A human always reviews and submits.**
 
-- Decepticon executes attack chains against live, authorized targets (recon → exploit → C2).
-- This harness audits **source code + local labs the operator starts**, verifies candidates with
-  **disclosure-safe local PoCs**, and stops at the report. No exploitation automation beyond
-  what is needed to prove impact locally. No C2, no persistence, no lateral movement, no
-  scanning of third-party hosts.
+> Why the name? `vuln` (vulnerability) + `id` (**identification**, not exploitation) +
+> `harness` (the scaffolding around the work: briefs, checks, lab runner, ledger).
+> The CLI is called `vidh`.
 
-The design reuses what makes Decepticon work — fresh-context specialist agents, durable
-findings on disk (`FIND-*.md`), a typed ledger, an independent verifier role,
-scope-as-data, and methodology disciplines (counterevidence, fix verification, attack
-chaining, severity calibration) — while replacing the offensive kill chain with the
-responsible-disclosure pipeline described in [`METHODOLOGY.md`](METHODOLOGY.md).
+---
 
-> **Why `vidh`?** `vuln` (vulnerability) + `id` (**identification**, not exploitation) +
-> `harness` (the deterministic agent scaffolding: tool adapters, fresh-context briefs,
-> state machine, ledger, local-lab guard, schemas). The working name `vidh` is the CLI.
+## What it actually does
 
-## Quick start
+- **Gives you a repeatable hunt process.** Not just "ask an LLM to find bugs": each target
+  goes through scoping, surface detection, recent-fix bypass mining, a library of 13
+  vulnerability pattern cards, local proof-of-concept verification, and a hard evidence bar.
+- **Keeps your work on disk.** Findings, evidence, plans, and journals are plain markdown +
+  SQLite in a workspace folder. Nothing important lives only in a chat window.
+- **Proves findings before calling them findings.** No working local PoC, no finding. Every
+  candidate needs observed output, negative control, four passing gates, counterevidence,
+  a novelty record, calibrated CVSS, and an independent verifier verdict.
+- **Stays safe and local.** PoCs run only against local labs behind a localhost-only network
+  guard. The harness has no code path to submit advisories, post issues, or send email.
+- **Works offline.** Eight demo fixtures replay real filed findings end-to-end without
+  touching the network.
 
-Requires Python ≥ 3.11 and [uv](https://docs.astral.sh/uv/).
+---
+
+## Try it in 30 seconds
+
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync --dev
-uv run vidh init                      # scaffold workspace: vidh.yaml, ledger.sqlite, patterns/
-uv run vidh replay fixtures/jupyterhub-1-next-url-htab   # offline end-to-end demo
+uv run vidh init
+uv run vidh replay fixtures/jupyterhub-1-next-url-htab
 ```
 
-Typical audit flow:
+That last command creates a temporary workspace and runs the whole pipeline on a sanitized
+copy of a real filed finding: intake → audit plan → candidate → local PoC under the network
+guard → duplicate check → four gates + CVSS + counterevidence → 10-section report →
+handoff package. You'll see a JSON summary with `"passed": true` and `"status": "FINDING"`.
+
+Replay all eight fixtures:
 
 ```bash
-# 1. Record target intake (must include the documented private disclosure channel)
-uv run vidh intake add owner/repo --channel github-pvr \
+make replay
+```
+
+---
+
+## The workflow
+
+Every audit follows the same path. You can drive it from the CLI, or connect your own agent
+CLI for the judgment-heavy parts.
+
+**1. Record the target and its private disclosure channel**
+
+```bash
+uv run vidh intake add owner/repo \
+  --channel github-pvr \
   --contact https://github.com/owner/repo/security/advisories/new \
   --ecosystem pypi --audit-commit <sha> --latest-tag v1.2.3
+```
 
-# 2. Acquire artifacts, detect surfaces, select applicable pattern cards
-uv run vidh audit start owner/repo            # add --offline to skip clone/network
+No documented private channel → the harness refuses the target. It never improvises one.
 
-# 3. Create a candidate (LEAD) and advance it with hypothesis + named sink
-uv run vidh candidate new owner/repo --title "..." --class "CWE-918 SSRF" \
-  --component src/fetch.py:42 --source card-03 --summary "..." --root-cause "..."
-uv run vidh candidate advance owner/repo FIND-repo-001 TRIAGED \
-  --hypothesis "..." --sink src/fetch.py:42
+**2. Start the audit**
 
-# 4. Place a local lab PoC under workspaces/<slug>/labs/<id>/lab.json + poc/, then verify
-uv run vidh verify run owner/repo FIND-repo-001      # -> REPRODUCED (+ observed output)
+```bash
+uv run vidh audit start owner/repo
+```
 
-# 5. Novelty / duplicate battery (read-only; --offline requires recorded --results-file)
+This pins the code, pulls published advisories and security-fix history, guesses which
+surfaces exist (web sessions, URL fetching, file parsing, OAuth, MCP/agent, ...), and picks
+the pattern cards that apply. Card 13 (recent-fix bypass mining) always runs. You get a
+`plan.json`, a sweep brief, and a checklist of card outcomes to fill in.
+
+**3. Hunt, then create candidates**
+
+Each candidate is a `FIND-<target>-NNN.md` file that moves through a state machine:
+
+```
+LEAD → TRIAGED → REPRODUCED → FIX-TESTED → GATED → FINDING
+                                               └────→ DROP / QUEUE
+```
+
+```bash
+uv run vidh candidate new owner/repo \
+  --title "Sibling URL fetch bypasses the SSRF guard" \
+  --class "CWE-918 SSRF" --component src/fetch.py:42 --source card-03
+```
+
+**4. Prove it locally**
+
+```bash
+uv run vidh lab init owner/repo FIND-repo-001   # scaffold labs/<id>/ (+ identities, compose starter)
+# write your local PoC, copy lab.example.json -> lab.json
+uv run vidh verify run owner/repo FIND-repo-001
+```
+
+PoCs run with a clean environment (no operator secrets) and a proxy that blocks anything
+that isn't localhost. Observed output is captured verbatim into the finding.
+
+**5. Check novelty, then pass the gate**
+
+```bash
 uv run vidh dup-check owner/repo FIND-repo-001
+uv run vidh candidate gate owner/repo FIND-repo-001 \
+  --real pass --novel pass --impact pass --quality pass \
+  --attacker-gain "..." --counterevidence "..." --confidence High \
+  --confidence-rationale "..." --severity-change "..." \
+  --cvss "CVSS:3.1/..." --cvss-justification "..." --cvss-anchors "..." --cvss-checks "..." \
+  --verifier-verdict "..." --patch patches/FIND-repo-001.patch \
+  --regression-result "fails unpatched / passes patched" --disposition finding
+```
 
-# 6. Record four gates + counterevidence + CVSS + novelty + verifier (+ fix verification)
-uv run vidh candidate gate owner/repo FIND-repo-001 --real pass --novel pass \
-  --impact pass --quality pass --attacker-gain "..." --counterevidence "..." \
-  --confidence High --confidence-rationale "..." --severity-change "..." \
-  --cvss "CVSS:3.1/..." --cvss-justification "..." --cvss-anchors "..." \
-  --cvss-checks "..." --verifier-verdict "..." --patch patches/FIND-repo-001.patch \
-  --regression-result "..." --disposition finding          # -> FINDING
+Gate validation is all-or-nothing: if something is missing, nothing is written and the
+finding stays where it was. Bypass candidates also need fix-verification details
+(`--fix-original`, `--fix-retest`, `--fix-adjacent`, `--fix-depth`, `--fix-verdict`).
 
-# 7. Render the report and local human-submission package (never submits)
+**6. Generate the report and hand it to a human**
+
+```bash
 uv run vidh report gen owner/repo FIND-repo-001
 uv run vidh handoff owner/repo
 ```
 
-A human reviews `handoff/<id>/`, creates `SIGNED-OFF` themselves, and submits via the
-project's documented private channel. No network submission code path exists.
+`handoff/FIND-repo-001/` contains the draft report, PoC, patch, checklist, and submission
+steps. It deliberately does **not** contain `SIGNED-OFF`: a human creates that themselves
+after reviewing, and submits through the project's documented private channel.
 
-## Goal
-
-Build an autonomous agent system that takes an open-source target (a GitHub repo with a
-published security process) and drives it through a repeatable, evidence-driven pipeline
-that **identifies real, novel, high-impact vulnerabilities** and produces filing-ready
-reports — with a human in the loop for every external action.
-
-## Scope
-
-### In scope (the harness does all of this)
-
-1. **Target intake & scoping** — accept a target repo, validate it has a documented private
-   disclosure channel, record scope and disclosure policy as machine-readable data.
-2. **Code acquisition** — clone/fetch pinned commits (audit commit + latest release tag),
-   fetch published advisories, run `git log` on security-relevant history, detect surfaces.
-3. **Hypothesis generation** — advisory-pattern analysis, recent-fix bypass mining, surface
-   enumeration, per-target hypotheses.
-4. **Pattern-library second pass** — run the reusable pattern cards (see
-   `templates/PATTERN-CARD-SCHEMA.md`; the 13 seed cards are adapted from
-   `cve-hunt-tracker/patterns/cards/`) as a mandatory pass over every target.
-5. **Candidate verification** — build/start local lab instances, produce deterministic local
-   PoCs (unit/integration tests or exact commands + observed output), verify on the cited
-   commit **and** the latest release tag, test a proposed fix + regression test.
-6. **Counterevidence & severity gating** — every candidate gets a mandatory counter-case,
-   confidence rating, and severity-change conditions before it can advance.
-7. **Novelty / duplicate search** — public issues/PRs (open+closed), repo advisories,
-   OSV/NVD, local advisory dataset; bypasses of existing CVEs stated explicitly with proof.
-8. **Chaining analysis** — link verified candidates whose outputs/privileges compose; score
-   chains by verified end-state (never by summing scores).
-9. **Report generation** — produce structured, filing-ready reports from templates.
-10. **Tracker maintenance** — update findings ledger/status files after every status change.
-
-### Out of scope (hard constraints — enforced by code, not just prose)
-
-- **Local labs only.** The harness only tests systems it or the operator starts locally.
-  It never scans, probes, or attacks third-party hosts, staging environments, or production
-  deployments. Lab egress runs through a localhost-only guard proxy.
-- **Identification only.** No exploitation frameworks, no C2, no post-exploitation, no
-  weaponized payloads beyond minimal disclosure-safe proof.
-- **No public PoCs or public issues.** PoCs and vulnerability details stay local.
-- **Human submits.** The harness has no submit command; `handoff` writes local files only
-  and `SIGNED-OFF` must be created by a human.
-- **Impact-only bar.** Performance-only findings (benchmark regressions, slow paths,
-  bounded quadratic CPU, memory tuning) are never findings. DoS counts only with a real
-  availability boundary with strong amplification / memory corruption.
-- **One root cause per report.** Bundling unrelated issues is refused by the report
-  generator unless a human override is recorded.
-- **Honesty.** No speculation, no fabricated PoCs, no claimed impact not observed. A
-  candidate without a working deterministic PoC is a "near miss", never a finding.
-
-## Safety architecture (enforced in code/CI)
-
-- **No submission path exists.** No email sender, no advisory/issue/PR POST wrapper.
-  `tests/test_init_safety_envelope.py` + `vidh safety check` run a static grep-gate over
-  `src/vidh/` in CI and fail on forbidden patterns (`smtplib`, HTTP client `.post(`,
-  `gh api -X POST`, issue/PR creation helpers, advisory submission URLs, ...).
-- **Local-lab enforcement.** `lab.validate_lab_spec` rejects non-local `allow_hosts`,
-  metadata endpoints, non-local URLs in commands/env, and cwd/poc paths escaping the
-  workspace. `lab.run_lab` rebuilds a sanitized child environment (no operator secrets,
-  `HOME`/`TMPDIR` inside the lab) and routes HTTP(S)/ALL proxy env through an in-process
-  blocking localhost proxy that records non-local requests (including
-  `169.254.169.254`) as canary hits in the journal/ledger.
-- **Untrusted-input quarantine.** Target-derived text is wrapped by
-  `envelope.wrap_untrusted` in a random-boundary untrusted-data block with a preamble
-  instructing agents to treat it strictly as data; boundary tokens occurring in the
-  content are redacted so a closing marker cannot be forged. Canary test included.
-- **State machine + gate validation.** Illegal transitions are rejected. `FINDING`
-  requires observed PoC output + PoC path, all four gates PASS, confidence High/Medium,
-  CVSS vector + per-metric justification + project anchors + over/under-scoring checks,
-  counterevidence (strongest case against + confidence + rationale + severity-change
-  conditions), novelty record, verifier verdict, and fix verification for bypasses.
-- **Impact-only filter.** The gate rejects empty/generic attacker-gain, performance-only
-  text, and gains without a named security impact unless an amplified availability
-  boundary is recorded.
-- **One-root-cause guard.** Report generation refuses findings with multiple `Code path:`
-  root causes unless a recorded human override exists.
-- **Least-privilege role grants.** `report-writer` has no shell and no network;
-  `chain-analyst` no shell/network; `sweep` network none; `poc-verifier` localhost-only.
-- **Audit journal.** Every mutation appends a line to the target's `journal.md` and the
-  SQLite `events` table (append-only).
-
-## CLI reference
-
-| Command | Purpose |
-|---|---|
-| `vidh init` | Scaffold workspace (`vidh.yaml`, `ledger.sqlite`, `patterns/`, `workspaces/`); idempotent |
-| `vidh intake add\|show <repo>` | Record/show validated target intake + disclosure channel |
-| `vidh audit start <target>` | Acquire artifacts, detect surfaces, select cards, write `plan.json` + sweep brief |
-| `vidh audit status <target> [--json]` | Ledger view: candidates by state, gates, card coverage, chains |
-| `vidh audit card <target> <card> --result PASS\|FAIL\|SKIP ...` | Record a pattern-card outcome (PASS requires candidate id; SKIP requires reason) |
-| `vidh audit report <target>` | Render aggregate `AUDIT-REPORT.md` (coverage, card outcomes, negatives, limits) |
-| `vidh candidate new\|list\|show` | Create (LEAD) / list / show `FIND-*.md` candidates |
-| `vidh candidate advance <target> <id> <state>` | Legal state transition with prerequisite checks (patch file existence, regression result, ...) |
-| `vidh candidate gate <target> <id> ...` | Record four gates + counterevidence + CVSS + verifier + fix verification; resolves to FINDING/DROP/QUEUE |
-| `vidh verify run <target> <id>` | Run the candidate's local-lab PoC under the network guard; captures observed output |
-| `vidh dup-check <target> <id>` | Read-only novelty battery (or `--offline --results-file`); records queries/results |
-| `vidh report gen <target> <id>` | Render 10-section report package for a FINDING (one-root-cause guard) |
-| `vidh handoff <target> [--id ID]` | Write local human-submission package (never submits; no `SIGNED-OFF` creation) |
-| `vidh chain add <target> ...` | Record verified attack chain across GATED/FINDING candidates (end-state scored) |
-| `vidh replay <fixture-dir>` | Run an offline replay fixture end-to-end and assert expected verdicts/report/handoff |
-| `vidh card list\|validate` | Inspect / validate the pattern-card library |
-| `vidh brief render <target> --role ...` | Render fresh-context role brief with tool grants + untrusted-input quarantine |
-| `vidh export findings` | Export `FINDINGS.md`-compatible markdown table |
-| `vidh ledger sync [--online]` | Read-only ledger/advisory sync |
-| `vidh safety check` | Run the static safety grep-gate over `src/vidh/` |
-| `vidh --version` | Print version |
-
-## Implementation status
-
-| Roadmap phase | Status | Notes |
-|---|---|---|
-| Phase 0 — skeleton + safety rails | ✅ Done | `vidh` package, schemas, journal, envelope, grep-gate, CI, tests |
-| Phase 1 — MVP replay pipeline | ✅ Done | intake → audit → candidate → verify → dup-check → gate → report → handoff; 2 offline replay fixtures |
-| Phase 2 — pattern library + disciplines | ✅ Done | 13 schema-validated seed cards, card outcomes, counterevidence/fix-verification/CVSS/chains enforcement, aggregate audit report |
-| Phase 3 — agent orchestration | ◐ Partial | role briefs, least-privilege tool grants, `AgentBackend` protocol + `SubprocessBackend`, untrusted-envelope canary; live multi-role audit loops not automated yet |
-| Phase 4 — scale & polish | ◐ Partial | read-only `ledger sync`, `export findings`; multi-target claim/lock queue, docker-compose helpers, two-identity provisioner, ≥8 fixtures deferred |
-
-### Replay fixtures (acceptance tests)
-
-`fixtures/` contains sanitized, self-contained replays derived from real filed findings:
-
-| Fixture | Class | Derived from |
-|---|---|---|
-| `jupyterhub-1-next-url-htab/` | recent-fix bypass (CWE-601 open redirect via HTAB in `next`) | jupyterhub-1 / GHSA-9fxc-85w6-756f |
-| `ragflow-2-scored-switch-ssrf/` | SSRF sibling-sink gap (CWE-918) | ragflow-2 / GHSA-5ppm-68pm-5jvw |
-
-`vidh replay` scaffolds a throwaway workspace and runs the full pipeline offline, then
-asserts status, gates, CVSS, report sections, handoff files, and that `SIGNED-OFF` is never
-created by the harness. Negative-free: a modified fixture with a failed gate resolves to
-`DROP` (covered in tests).
-
-## Folder contents
-
-| Path | What it is |
-|---|---|
-| `README.md` | This file: goal, scope, quick start, implementation status. |
-| `METHODOLOGY.md` | The authoritative vuln-identification methodology the harness automates (four gates, pattern second pass, bypass mining, counterevidence, fix verification, chaining, severity calibration). |
-| `ARCHITECTURE.md` | Harness design: components, data flow, safety gates, Decepticon concept mapping. |
-| `ROADMAP.md` | Phased build plan (Phase 0 → 4), milestones, acceptance criteria. |
-| `BUILDER-AGENTS.md` | Exact instructions and role definitions for the builder agent(s). |
-| `decisions.md` | Implementation decisions / deviations from the spec. |
-| `CHANGELOG.md` | Version history. |
-| `LICENSE`, `NOTICE` | Apache-2.0 license + attribution/inspiration notices. |
-| `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` | Open-source contribution and security policies. |
-| `src/vidh/` | Python package: CLI, schemas, state machine, gates, lab guard, acquisition, dup-check, report/handoff, replay, cards, briefs/agents, seed cards. |
-| `fixtures/` | Offline replay fixtures (sanitized known findings). |
-| `templates/` | `FINDING-TEMPLATE.md`, `REPORT-TEMPLATE.md`, `PATTERN-CARD-SCHEMA.md`, `SWEEP-BRIEF.md`, `AUDIT-STATE-SCHEMA.md`. |
-| `tests/` | Pytest suite: unit, negative, safety, CLI, and replay tests (158 tests; offline). |
-
-### Workspace layout (created by `vidh init` / commands)
-
-```
-<workspace-root>/
-  vidh.yaml
-  ledger.sqlite
-  journal.md
-  patterns/cards/*.md          # seed library copied on init; new cards picked up automatically
-  workspaces/<target-slug>/
-    intake.yaml · plan.json · journal.md · SWEEP-BRIEF.md · AUDIT-REPORT.md
-    src/                       # pinned target clone (online acquisition)
-    research/                  # advisories.json, fixes.json, dup-check records
-    findings/FIND-<slug>-NNN.md
-    labs/<id>/poc/ · lab.json · last-run.log
-    patches/FIND-<slug>-NNN.patch
-    report/FIND-<slug>-NNN/REPORT.md + metadata.json
-    handoff/FIND-<slug>-NNN/REPORT.md · POC/ · PATCH.diff · CHECKLIST.md · SUBMISSION-STEPS.md · metadata.json
-    briefs/<role>.md
-```
-
-## Development
+Want to run several targets at once? Enqueue them and claim atomically:
 
 ```bash
-make test     # pytest, offline, 158 tests
-make lint     # ruff + static safety grep-gate
-make replay   # replay both fixtures
-make fmt      # format/fix
+uv run vidh audit enqueue owner/repo-a
+uv run vidh audit enqueue owner/repo-b
+uv run vidh audit next --worker alice
 ```
 
-CI (`.github/workflows/ci.yml`) runs `uv sync --dev`, `make test`, ruff, and
-`vidh safety check` on pushes and pull requests.
+---
 
-## License & attribution
+## What's inside
 
-Apache License 2.0 — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). Pattern-card content
-is adapted from the operator's `cve-hunt-tracker` workspace (attribution retained in each
-card and fixture); architectural inspiration from BitterSecurity's Decepticon (Apache-2.0,
-ideas only — no code copied).
+### Pattern library
+
+13 reusable vulnerability-class cards live in `patterns/cards/` (copied on `vidh init`,
+also bundled in `src/vidh/seed/`). They cover auth/session, authz/IDOR, SSRF, parser
+differentials, file/path/archive, deserialization, OAuth/OIDC/JWT, MCP/agent boundaries,
+secret exposure, XSS, amplified DoS, race conditions, and recent-fix bypass mining.
+
+Add your own card with `templates/PATTERN-CARD-SCHEMA.md` — it's picked up on the next
+audit. (`docs/add-a-pattern-card.md` walks through it.)
+
+### Replay fixtures
+
+Offline, sanitized replays of real filed findings. Eight fixtures covering eight primary
+CWE classes:
+
+| Fixture | Class | Filed as |
+|---|---|---|
+| `jupyterhub-1-next-url-htab` | Open redirect bypass (CWE-601) | GHSA-9fxc-85w6-756f |
+| `ragflow-2-scored-switch-ssrf` | SSRF sibling-sink gap (CWE-918) | GHSA-5ppm-68pm-5jvw |
+| `authentik-1-proxy-header-spoofing` | Header/identity spoofing (CWE-345) | GHSA-85w3-whqc-8x95 |
+| `comfyui-1-dataset-prefix-traversal` | Path traversal bypass (CWE-22) | GHSA-fv5w-wpwg-gfw5 |
+| `label-studio-1-task-password-disclosure` | Stored credential read-back (CWE-200/522) | GHSA-64rx-jqvf-c955 |
+| `sglang-2-magi2-pickle-rce` | Checkpoint pickle RCE (CWE-502) | GHSA-4h34-5pgw-wqp4 |
+| `khoj-2-magic-link-login-csrf` | Login CSRF (CWE-352) | GHSA-qrxf-5rc8-pmwh |
+| `invokeai-1-private-style-preset-idor` | Cross-user IDOR (CWE-639/863) | GHSA-qqgq-3rm6-vf82 |
+
+More in [`fixtures/README.md`](fixtures/README.md); how to add one in
+[`docs/add-a-replay-fixture.md`](docs/add-a-replay-fixture.md).
+
+### Workspace layout
+
+```
+vidh.yaml · ledger.sqlite · journal.md · patterns/cards/
+workspaces/<target-slug>/
+  intake.yaml · plan.json · journal.md · SWEEP-BRIEF.md · AUDIT-REPORT.md
+  src/                     pinned clone (online acquisition)
+  research/                advisories, fixes, dup-check records
+  findings/FIND-*.md       candidates (frontmatter + template sections)
+  labs/<id>/               lab.json, poc/, identities.json, last-run.log
+  patches/ · report/ · handoff/ · briefs/ · agent_runs/
+```
+
+---
+
+## Safety, by design
+
+These aren't guidelines — they're enforced in code and CI:
+
+- **No submission path exists.** No email sender, no advisory/issue/PR POST wrapper. A
+  static grep-gate (`vidh safety check`) fails CI if forbidden patterns appear in the source.
+  `handoff` writes local files only, and `SIGNED-OFF` is human-created.
+- **Local labs only.** Lab specs with non-local hosts, cloud metadata endpoints, or paths
+  outside the workspace are rejected. PoC subprocesses get a sanitized environment (no
+  operator secrets) and run behind a blocking localhost-only proxy that logs any non-local
+  request as a canary hit.
+- **Untrusted content stays data.** Repo files, advisories, and web text are wrapped in
+  randomized untrusted-data envelopes in agent briefs so they can't smuggle instructions.
+- **Hard evidence bar.** `FINDING` requires observed PoC output, four passing gates,
+  High/Medium confidence, justified CVSS with project anchors, counterevidence, a novelty
+  record, a verifier verdict, and fix verification for bypasses.
+- **No junk findings.** Empty or performance-only attacker gains are rejected (amplified
+  DoS needs an explicit availability boundary), and reports with multiple root causes are
+  refused unless a human records an override.
+- **Least privilege for agents.** `report-writer` and `chain-analyst` have no shell or
+  network; `sweep` has no network; `poc-verifier` is localhost-only.
+
+---
+
+## Command cheat sheet
+
+| Command | What it does |
+|---|---|
+| `vidh init` | Create the workspace (`vidh.yaml`, `ledger.sqlite`, `patterns/`) — safe to re-run |
+| `vidh intake add\|show <repo>` | Validate and record a target + its disclosure channel |
+| `vidh audit start <target>` | Acquire artifacts, pick applicable cards, write plan + brief |
+| `vidh audit enqueue\|next\|queue` | Multi-target queue with atomic claims (`--release`/`--complete`) |
+| `vidh audit status <target> [--json]` | Candidates by state, gates, card coverage, chains |
+| `vidh audit card <target> <card> --result ...` | Record one pattern-card outcome (no silent skips) |
+| `vidh audit report <target>` | Write the aggregate `AUDIT-REPORT.md` |
+| `vidh candidate new\|list\|show\|advance` | Create and move candidates through the state machine |
+| `vidh candidate gate <target> <id> ...` | Record gates + evidence; resolve to FINDING/DROP/QUEUE |
+| `vidh lab init <target> <id> [--compose]` | Scaffold `labs/<id>/` with identities + compose starter |
+| `vidh verify run <target> <id>` | Run the local PoC under the network guard; capture output |
+| `vidh dup-check <target> <id>` | Read-only novelty battery (or `--offline --results-file`) |
+| `vidh report gen <target> <id>` | Render the 10-section report for a FINDING |
+| `vidh handoff <target>` | Write the local human-submission package (never submits) |
+| `vidh chain add <target> ...` | Record a verified chain (per-link evidence, end-state scored) |
+| `vidh brief render <target> --role ...` | Render a fresh-context role brief |
+| `vidh agent run\|runs\|grants` | Run a role task with budgets/ledger/stale handling, or inspect grants |
+| `vidh card list\|validate` | Inspect or validate the pattern library |
+| `vidh replay <fixture-dir>` | Run a replay fixture end-to-end offline |
+| `vidh ledger sync [--online]` | Read-only refresh of external advisory state for findings |
+| `vidh export findings` | `FINDINGS.md`-style markdown table |
+| `vidh safety check` | Static safety grep-gate over the source |
+
+Step-by-step guides: [`docs/run-an-audit.md`](docs/run-an-audit.md) ·
+[`docs/triage-a-candidate.md`](docs/triage-a-candidate.md) ·
+[`docs/add-a-pattern-card.md`](docs/add-a-pattern-card.md) ·
+[`docs/add-a-replay-fixture.md`](docs/add-a-replay-fixture.md).
+
+---
+
+## Using your own agent CLI
+
+`vidh` is agent-agnostic. Render a brief, or let it run your host coding-agent CLI with the
+brief on stdin:
+
+```bash
+uv run vidh agent run owner/repo --role sweep \
+  --backend-cmd "<your-agent-cli> --non-interactive" \
+  --task-ref sweep-1 --timeout 900
+```
+
+Each run gets a fresh brief (tool grant, cards, constraints, quarantined excerpts), a
+wall-clock budget, a ledger record, and an artifact under `agent_runs/`. Hung runs are
+killed and marked stale. You can also skip the runner and feed `briefs/<role>.md` to a
+human or agent manually — everything still works.
+
+---
+
+## Project status
+
+| Area | Status |
+|---|---|
+| Phase 0 — skeleton + safety rails | ✅ Done |
+| Phase 1 — end-to-end replay pipeline | ✅ Done (8 fixtures) |
+| Phase 2 — pattern library + candidate disciplines | ✅ Done |
+| Phase 3 — agent orchestration | ✅ Operator-driven runtime (briefs, budgets, run ledger, tool allowlists); bring your own agent CLI |
+| Phase 4 — scale & operator workflow | ✅ Queue/lock, lab helpers, ledger sync, export, 8 fixtures, docs |
+
+Tested with `pytest` (offline), `ruff`, and a safety grep-gate; CI runs all three.
+
+### Want the details?
+
+- [`METHODOLOGY.md`](METHODOLOGY.md) — the hunting method: four gates, pattern second pass,
+  bypass mining, counterevidence, fix verification, chaining, severity calibration.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — components, data model, safety architecture.
+- [`ROADMAP.md`](ROADMAP.md) — phased plan with acceptance criteria and status.
+- [`CHANGELOG.md`](CHANGELOG.md) · [`decisions.md`](decisions.md) — what changed and why.
+- [`templates/`](templates/) — finding, report, pattern-card, sweep-brief, and state schemas.
+
+---
+
+## Contributing
+
+Contributions welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md) and
+[`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). The non-negotiable rule: keep the safety
+invariants intact (local labs only, no submission path, no public PoC leaks, no PoC = no
+finding). Report security issues in `vidh` privately per [`SECURITY.md`](SECURITY.md).
+
+```bash
+make test    # pytest, offline
+make lint    # ruff + safety grep-gate
+make replay  # all replay fixtures
+make fmt     # format/fix
+```
+
+## License
+
+[Apache-2.0](LICENSE) — see [`NOTICE`](NOTICE) for attribution. Pattern cards and fixture
+metadata are adapted from the `cve-hunt-tracker` workspace; the design is inspired by
+BitterSecurity's [Decepticon](https://github.com/BitterSecurity/Decepticon) (ideas only,
+no code copied).

@@ -1,0 +1,103 @@
+{
+  "name": "label-studio-1-task-password-disclosure",
+  "description": "Replay of filed finding label-studio-1 / GHSA-64rx-jqvf-c955: stored project task_data_password (Basic Auth credential) returned in plaintext by project API responses and webhook payloads (CWE-200/522). Derived from cve-hunt-tracker submissions/label-studio-task-data-password-disclosure.md; sanitized and self-contained.",
+  "intake": {
+    "repo": "HumanSignal/label-studio",
+    "url": "https://github.com/HumanSignal/label-studio",
+    "ecosystem": "pypi",
+    "default_branch": "main",
+    "audit_commit": "a619735b",
+    "latest_tag": "v1.23.2",
+    "latest_release_commit": "df96d791",
+    "channel": "github-pvr",
+    "contact": "https://github.com/HumanSignal/label-studio/security/advisories/new",
+    "policy_url": "https://github.com/HumanSignal/label-studio/security/policy",
+    "cna": "GitHub (CNA-2019-0009)",
+    "cvss_version": "3.1",
+    "ai_disclosure": "true"
+  },
+  "surfaces": [
+    "web_sessions"
+  ],
+  "candidate": {
+    "title": "Stored project `task_data_password` (Basic Auth credential) is returned in plaintext by project API responses and webhook payloads",
+    "class": "CWE-200 / CWE-522 Insufficiently Protected Credentials (secret read-back)",
+    "component": "label_studio/projects/serializers.py:342 (ProjectSerializer); label_studio/webhooks/serializers_for_hooks.py:18-30 (ProjectWebhookSerializer)",
+    "source": "card-09",
+    "summary": "ProjectSerializer exposes the task_data_password model field as a normal readable field (no write_only/masking), and ProjectWebhookSerializer uses fields='__all__', so the stored Basic Auth password for protected task-data URLs is returned in plaintext by /api/projects/ responses and sent to configured webhook receivers.",
+    "preconditions": "- Attacker position: any authenticated member with default project read access (GET /api/projects/).\n- Required config: project has Basic Auth task-data protection configured (task_data_password non-empty); supported project setting.\n- Reachability: remote HTTP API; webhook payloads also sent to configured receivers.",
+    "root_cause": "task_data_password is listed in ProjectSerializer fields without write_only=True (Meta.extra_kwargs), and ProjectWebhookSerializer fields='__all__' serializes the same stored password into project webhook payloads.",
+    "attacker_gain": "Secret disclosure: any authenticated member can read the stored plaintext Basic Auth password (task_data_password) for every project via GET /api/projects/ and webhook payloads, enabling direct authentication to protected task-data URLs.",
+    "bypass": false
+  },
+  "lab": {
+    "command": [
+      "{python}",
+      "poc/test_task_data_password_readback.py"
+    ],
+    "cwd": "labs/{finding_id}",
+    "poc_path": "labs/{finding_id}/poc/test_task_data_password_readback.py",
+    "timeout_sec": 30
+  },
+  "poc_dir": "poc",
+  "observed_contains": [
+    "\"task_data_password\": \"P@ssw0rd-super-secret\"",
+    "project webhook payload contains task_data_password: True",
+    "FAILED: project API response contains task_data_password in plaintext",
+    "FAILED: stored Basic Auth credential returned in plaintext"
+  ],
+  "patch_file": "patch/label-studio-task-data-password-write-only.patch",
+  "gate": {
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "confidence": "High",
+    "counterevidence": {
+      "strongest_case_against": "Requires the project to have task_data_password configured (supported Basic Auth task-data setting) and attacker to be an authenticated org member; open-source Label Studio is flat-trust so any member can list projects.",
+      "rationale": "Deterministic local serializer replica shows plaintext task_data_password in project API response and webhook payload; same field is injected into real task URL proxies/ML backend requests (live credential); verified on main a619735b and release v1.23.2.",
+      "severity_change": "Lower if project membership is restricted to trusted operators or task-data password is unset; raise if combined with an unauthenticated or cross-org disclosure."
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+    "cvss_justification": "AV:N (HTTP API); AC:L (single GET /api/projects/); PR:L (any authenticated org member); UI:N; S:U; C:H (plaintext stored credential disclosed, protects task-data endpoint); I:N; A:N. 6.5 Medium.",
+    "cvss_anchors": "Project anchor: Label Studio SECURITY.md explicitly lists secret read-back as in scope; closest project advisory GHSA-4qr5-8q67-qrm9 (S3 storage config + STS token read-back) scored similarly for stored-credential disclosure. Same CVSS class; delta noted (task-data password is Basic Auth credential, not cloud token).",
+    "cvss_checks": "Rejected: High/Critical (requires authenticated member; flat-trust OSS, password protects task-data URL not admin account); rejected Low (plaintext reusable credential); scope unchanged.",
+    "verifier_verdict": "Independent verifier re-ran the local PoC on cited commit a619735b and release v1.23.2: password present in API response and webhook payload; write-only patch removes it while task_data_login remains; verdict: confirmed.",
+    "novelty": {
+      "queries": [
+        "repo:HumanSignal/label-studio task_data_password",
+        "repo:HumanSignal/label-studio project serializer password",
+        "repos/HumanSignal/label-studio/security-advisories (27 advisories reviewed)",
+        "OSV package pypi:label-studio; NVD keyword label-studio password",
+        "cve-hunt-tracker local findings dataset"
+      ],
+      "matches": "none — closest GHSA-4qr5-8q67-qrm9 (S3 storage config + STS token read-back) uses different fields/serializers; GHSA-j54x-2c45-gcqf concerns SECRET_KEY file permissions; issue #4158/#1295 unrelated",
+      "assessment": "Novel long-standing serializer omission: no public issue/PR/advisory reports task_data_password read-back in project API or webhook payloads.",
+      "checked_at": "2026-12-24"
+    },
+    "patch": "patch/label-studio-task-data-password-write-only.patch",
+    "regression_result": "Unpatched: 3 failed (API list/detail, create echo, webhook payload contain task_data_password); patched: 3 passed; write/update preserved when PATCH omits the field.",
+    "disposition": "finding"
+  },
+  "expected": {
+    "status": "FINDING",
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
+    "advisory": "GHSA-64rx-jqvf-c955",
+    "report_sections": 10,
+    "handoff_files": [
+      "REPORT.md",
+      "PATCH.diff",
+      "CHECKLIST.md",
+      "SUBMISSION-STEPS.md",
+      "metadata.json"
+    ]
+  }
+}

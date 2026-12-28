@@ -1,0 +1,103 @@
+{
+  "name": "sglang-2-magi2-pickle-rce",
+  "description": "Replay of filed finding sglang-2 / GHSA-4h34-5pgw-wqp4: Magi2 checkpoint loader falls back to torch.load(weights_only=False), enabling arbitrary code execution from malicious checkpoints (deserialization RCE, CWE-502). Derived from cve-hunt-tracker submissions/sglang-magi2-checkpoint-rce.md; sanitized and self-contained (harmless marker payload).",
+  "intake": {
+    "repo": "sgl-project/sglang",
+    "url": "https://github.com/sgl-project/sglang",
+    "ecosystem": "pypi",
+    "default_branch": "main",
+    "audit_commit": "9dd51fd9767171e241c66fad03adb186560babaf",
+    "latest_tag": "v1.0.1",
+    "latest_release_commit": "",
+    "channel": "github-pvr",
+    "contact": "https://github.com/sgl-project/sglang/security/advisories/new",
+    "policy_url": "https://github.com/sgl-project/sglang/security/policy",
+    "cna": "GitHub (CNA-2019-0009)",
+    "cvss_version": "3.1",
+    "ai_disclosure": "true"
+  },
+  "surfaces": [
+    "parsers_files"
+  ],
+  "candidate": {
+    "title": "Magi2 checkpoint loader falls back to torch.load(weights_only=False), enabling arbitrary code execution from malicious .pth/.ckpt checkpoints",
+    "class": "CWE-502 Deserialization of Untrusted Data (checkpoint pickle RCE)",
+    "component": "python/sglang/multimodal_gen/runtime/loader/component_loaders/magi2_loader.py:572-583 (_torch_load), 663-705",
+    "source": "card-06",
+    "summary": "Magi2's _torch_load() catches pickle.UnpicklingError/AttributeError from torch.load(..., weights_only=True) and retries with torch.load(..., weights_only=False), re-enabling arbitrary pickle deserialization during MAGI-2 checkpoint weight loading (Wan2.2_VAE.pth / checkpoint.ckpt). A malicious checkpoint's __reduce__ executes commands in the diffusion loader process.",
+    "preconditions": "- Attacker position: attacker controls or compromises a MAGI-2 checkpoint directory (untrusted HF repo, shared/downloaded checkpoint, or attacker-writable model dir).\n- Required config: operator serves a MAGI-2/MAGI-2-preview checkpoint via --model-path/model-spec.\n- Reachability: network-pulled checkpoint; no interactive confirmation.",
+    "root_cause": "The safe-load rejection from weights_only=True is immediately bypassed by retrying with weights_only=False inside _torch_load(); Magi2 support (PR #35014) missed the legacy-tar-fallback fix from CVE-2026-15976 (PR #42760).",
+    "attacker_gain": "Remote code execution / arbitrary command execution in the diffuse loader process when a malicious MAGI-2 checkpoint is loaded (deserialization of attacker-controlled pickle via weights_only=False fallback).",
+    "bypass": false
+  },
+  "lab": {
+    "command": [
+      "{python}",
+      "poc/test_magi2_checkpoint_pickle.py"
+    ],
+    "cwd": "labs/{finding_id}",
+    "poc_path": "labs/{finding_id}/poc/test_magi2_checkpoint_pickle.py",
+    "timeout_sec": 30
+  },
+  "poc_dir": "poc",
+  "observed_contains": [
+    "weights_only=True rejected payload: UnpicklingError:",
+    "marker pwned.marker exists after _torch_load: True",
+    "FAILED: RESULT: VULNERABLE - checkpoint pickle payload executed arbitrary code via weights_only=False fallback"
+  ],
+  "patch_file": "patch/sglang-magi2-torch-load-fix.patch",
+  "gate": {
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "confidence": "High",
+    "counterevidence": {
+      "strongest_case_against": "Requires the operator to load a malicious or compromised MAGI-2 checkpoint; if the checkpoint source is fully trusted in a specific deployment the risk is lower, but untrusted/shared HF checkpoints are a standard workflow.",
+      "rationale": "Deterministic local replica: harmless pickle marker is rejected by restricted weights-only loader, then executes via weights_only=False fallback (marker exists); patched loader raises ValueError and marker is absent; verified on main 9dd51fd and release v1.0.1.",
+      "severity_change": "Lower if maintainers document checkpoints as trusted/operator-only (still unsafe default); raise if checkpoint fetching is automated from untrusted registries without hash pinning."
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "cvss_justification": "AV:N (checkpoint loaded from network/model hub); AC:L (crafted checkpoint; no special conditions); PR:N; UI:N; S:U; C:H/I:H/A:H (arbitrary code execution in loader process). 9.8 Critical; 9.3 if modeled UI:R.",
+    "cvss_anchors": "Project anchor: sglang GHSA-f4vj-wx52-xw47 / CVE-2026-15976 (same torch.load weights_only fallback class in legacy .tar weight_utils, PR #42760) scored Critical. Same class and same impact; delta: different loader path (magi2_loader.py) added later by PR #35014.",
+    "cvss_checks": "Rejected: downgrading for trust model (operator loads a checkpoint; compromised/untrusted checkpoint is the documented threat); rejected High (unauthenticated RCE at load typically Critical); UI:R variant noted (9.3) but default no confirmation step.",
+    "verifier_verdict": "Independent verifier re-ran the local replica on cited commit 9dd51fd and release v1.0.1: weights-only rejection followed by fallback execution of the harmless marker; patch blocks with ValueError; verdict: confirmed.",
+    "novelty": {
+      "queries": [
+        "repo:sgl-project/sglang magi2 weights_only",
+        "repo:sgl-project/sglang magi2 torch.load",
+        "repo:sgl-project/sglang magi2 checkpoint pickle",
+        "repos/sgl-project/sglang/security-advisories (12 advisories reviewed)",
+        "OSV/NVD package sglang: torch.load weights_only fallback",
+        "cve-hunt-tracker local findings dataset"
+      ],
+      "matches": "CVE-2026-15976 / GHSA-f4vj-wx52-xw47 (legacy .tar fallback in weight_utils, PR #42760) — same class, different loader path; magi2_loader.py was added later by PR #35014 (43584fa417) and missed the fix; no public duplicate for MAGI-2",
+      "assessment": "Sibling-path regression of the torch.load weights_only=False fallback class in a newer loader; not a duplicate of the legacy weight_utils advisory.",
+      "checked_at": "2026-12-23"
+    },
+    "patch": "patch/sglang-magi2-torch-load-fix.patch",
+    "regression_result": "Local PoC: unpatched marker exists after _torch_load (RESULT: VULNERABLE); patched: _torch_load raises ValueError and marker absent (RESULT: BLOCKED).",
+    "disposition": "finding"
+  },
+  "expected": {
+    "status": "FINDING",
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "advisory": "GHSA-4h34-5pgw-wqp4",
+    "report_sections": 10,
+    "handoff_files": [
+      "REPORT.md",
+      "PATCH.diff",
+      "CHECKLIST.md",
+      "SUBMISSION-STEPS.md",
+      "metadata.json"
+    ]
+  }
+}

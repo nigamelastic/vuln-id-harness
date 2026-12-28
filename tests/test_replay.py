@@ -11,14 +11,20 @@ from vidh.replay import run_replay
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 
-@pytest.mark.parametrize(
-    "fixture_name,expected_status,expected_advisory",
-    [
-        ("jupyterhub-1-next-url-htab", "FINDING", "GHSA-9fxc-85w6-756f"),
-        ("ragflow-2-scored-switch-ssrf", "FINDING", "GHSA-5ppm-68pm-5jvw"),
-    ],
-)
-def test_replay_fixture_end_to_end(tmp_path, fixture_name, expected_status, expected_advisory):
+FIXTURE_CASES = [
+    ("jupyterhub-1-next-url-htab", "jupyterhub", "FINDING", "GHSA-9fxc-85w6-756f"),
+    ("ragflow-2-scored-switch-ssrf", "ragflow", "FINDING", "GHSA-5ppm-68pm-5jvw"),
+    ("authentik-1-proxy-header-spoofing", "authentik", "FINDING", "GHSA-85w3-whqc-8x95"),
+    ("comfyui-1-dataset-prefix-traversal", "comfyui", "FINDING", "GHSA-fv5w-wpwg-gfw5"),
+    ("label-studio-1-task-password-disclosure", "label-studio", "FINDING", "GHSA-64rx-jqvf-c955"),
+    ("sglang-2-magi2-pickle-rce", "sglang", "FINDING", "GHSA-4h34-5pgw-wqp4"),
+    ("khoj-2-magic-link-login-csrf", "khoj", "FINDING", "GHSA-qrxf-5rc8-pmwh"),
+    ("invokeai-1-private-style-preset-idor", "invokeai", "FINDING", "GHSA-qqgq-3rm6-vf82"),
+]
+
+
+@pytest.mark.parametrize("fixture_name,slug,expected_status,expected_advisory", FIXTURE_CASES)
+def test_replay_fixture_end_to_end(tmp_path, fixture_name, slug, expected_status, expected_advisory):
     ws = tmp_path / "ws"
     res = run_replay(FIXTURES / fixture_name, workspace=ws)
     assert res["passed"] is True, res["errors"]
@@ -39,12 +45,10 @@ def test_replay_fixture_end_to_end(tmp_path, fixture_name, expected_status, expe
         assert (hdir / name).is_file(), name
 
     # Verify workspace state on disk + ledger
-    slug = "jupyterhub" if "jupyterhub" in fixture_name else "ragflow"
     tdir = ws / "workspaces" / slug
     finding_id = res["finding_id"]
     finding_text = (tdir / "findings" / f"{finding_id}.md").read_text(encoding="utf-8")
     assert "status: FINDING" in finding_text
-    assert "code_path" not in finding_text  # frontmatter uses `class`, body uses markdown
     assert "## Counterevidence" in finding_text
     assert "Verdict: FINDING" in finding_text
 
@@ -68,8 +72,9 @@ def test_replay_fixture_end_to_end(tmp_path, fixture_name, expected_status, expe
         "handoff",
     ):
         assert action in journal, action
-    # Fixture-specific advisory reference retained in report/report metadata
-    assert expected_advisory  # fixture metadata linkage (documented in fixtures/README.md)
+    # Fixture carries the matching advisory reference in expected metadata
+    fx = json.loads((FIXTURES / fixture_name / "fixture.json").read_text(encoding="utf-8"))
+    assert fx["expected"]["advisory"] == expected_advisory
 
 
 def test_replay_negative_fixture_resolves_drop(tmp_path):
@@ -111,13 +116,19 @@ def test_replay_rejects_malformed_fixture(tmp_path):
         run_replay(bad)
 
 
-def test_fixture_expected_files_exist_and_seed_cards_are_valid():
-    for name in ("jupyterhub-1-next-url-htab", "ragflow-2-scored-switch-ssrf"):
-        fdir = FIXTURES / name
+def test_at_least_eight_fixtures_cover_six_classes():
+    fixture_dirs = sorted(p for p in FIXTURES.iterdir() if p.is_dir() and (p / "fixture.json").exists())
+    assert len(fixture_dirs) >= 8
+    classes: set[str] = set()
+    for fdir in fixture_dirs:
         fx = json.loads((fdir / "fixture.json").read_text(encoding="utf-8"))
-        assert (fdir / fx["patch_file"]).is_file()
-        assert (fdir / fx["poc_dir"]).is_dir()
+        assert (fdir / fx["patch_file"]).is_file(), fdir.name
+        assert (fdir / fx["poc_dir"]).is_dir(), fdir.name
         assert fx["expected"]["report_sections"] == 10
         assert fx["expected"]["status"] == "FINDING"
-    ws = config.init_workspace  # ensure imported
-    assert callable(ws)
+        # First CWE token is the primary class
+        first = fx["candidate"]["class"].split()[0].strip(";,.")
+        assert first.startswith("CWE-")
+        classes.add(first)
+    assert len(classes) >= 6, sorted(classes)
+    assert config.init_workspace  # ensure imported

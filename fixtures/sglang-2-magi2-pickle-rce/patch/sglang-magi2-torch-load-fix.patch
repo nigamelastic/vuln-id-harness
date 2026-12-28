@@ -1,0 +1,27 @@
+diff --git a/python/sglang/multimodal_gen/runtime/loader/component_loaders/magi2_loader.py b/python/sglang/multimodal_gen/runtime/loader/component_loaders/magi2_loader.py
+index ec70c0efe7..1de3bdec2e 100644
+--- a/python/sglang/multimodal_gen/runtime/loader/component_loaders/magi2_loader.py
++++ b/python/sglang/multimodal_gen/runtime/loader/component_loaders/magi2_loader.py
+@@ -570,17 +570,14 @@ def load_magi2_refiner_dit(
+ 
+ 
+ def _torch_load(path: str) -> dict:
+-    """``weights_only=True`` covers the video VAE but rejects the turbo decoder's pickled optimizer state."""
++    """Load weights without executing pickle; reject non-tensor training objects."""
+     try:
+         return torch.load(path, map_location="cpu", weights_only=True)
+     except (pickle.UnpicklingError, AttributeError) as e:
+-        logger.warning(
+-            "[magi2] %s needs weights_only=False (%s); it is a training "
+-            "checkpoint carrying non-tensor objects",
+-            os.path.basename(path),
+-            type(e).__name__,
+-        )
+-        return torch.load(path, map_location="cpu", weights_only=False)
++        raise ValueError(
++            f"[magi2] {os.path.basename(path)} contains non-tensor objects and "
++            "cannot be loaded safely; export it as a weights-only checkpoint"
++        ) from e
+ 
+ 
+ def _wan_pth_residual_block_key(tail: str) -> str:
