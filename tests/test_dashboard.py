@@ -148,7 +148,7 @@ def test_stub_agent_pipeline_cli(tmp_path):
 
 
 def test_shell_completion_options_present():
-    r = runner.invoke(app, ["--help"])
+    r = runner.invoke(app, ["--help"], env={"COMPLETION": "bash"})
     assert r.exit_code == 0
     assert "--install-completion" in r.output
     assert "--show-completion" in r.output
