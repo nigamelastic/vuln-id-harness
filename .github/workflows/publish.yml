@@ -1,0 +1,23 @@
+name: publish
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/vidh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --dev
+      - run: make test
+      - run: uv run vidh safety check
+      - run: uv build
+      - uses: pypa/gh-action-pypi-publish@release/v1

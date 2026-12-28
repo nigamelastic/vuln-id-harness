@@ -426,6 +426,10 @@ def list_agent_runs(conn: sqlite3.Connection, repo: str) -> list[sqlite3.Row]:
     return list(conn.execute("SELECT * FROM agent_runs WHERE repo=? ORDER BY id", (repo,)).fetchall())
 
 
+def list_recent_agent_runs(conn: sqlite3.Connection, limit: int = 10) -> list[sqlite3.Row]:
+    return list(conn.execute("SELECT * FROM agent_runs ORDER BY id DESC LIMIT ?", (max(1, limit),)).fetchall())
+
+
 def mark_stale_agent_runs(conn: sqlite3.Connection, repo: str, *, older_than_sec: int = 3600) -> int:
     """Mark running agent runs started more than *older_than_sec* ago as stale (kill/mark-stale path)."""
     from datetime import UTC, datetime, timedelta

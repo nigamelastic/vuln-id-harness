@@ -11,7 +11,19 @@ from typing import NoReturn
 import typer
 from pydantic import ValidationError
 
-from . import __version__, agent_ingest, config, doctor, dupcheck, labkit, ledgersync, replay, report, workflow
+from . import (
+    __version__,
+    agent_ingest,
+    config,
+    dashboard,
+    doctor,
+    dupcheck,
+    labkit,
+    ledgersync,
+    replay,
+    report,
+    workflow,
+)
 from . import cards as cards_mod
 from .agents import ROLE_NAMES, AgentBudget, SubprocessBackend
 from .errors import VidhError
@@ -19,7 +31,7 @@ from .safety import assert_clean, scan_tree
 from .schemas import dump_yaml, load_yaml
 
 app = typer.Typer(
-    add_completion=False,
+    add_completion=True,
     no_args_is_help=True,
     help="vidh — identification-only, disclosure-safe vulnerability-identification harness. "
     "Prepares filing-ready reports; a human always submits.",
@@ -107,6 +119,23 @@ def doctor_cmd(
             typer.echo("OK" if res["ok"] else "FAILED")
         if not res["ok"]:
             raise typer.Exit(code=1)
+    except (VidhError, ValidationError, OSError) as exc:
+        _die(exc)
+
+
+@app.command("dashboard")
+def dashboard_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+    recent: int = typer.Option(10, "--recent", help="Number of recent agent runs to show."),
+) -> None:
+    """Show a read-only workspace overview: targets, card coverage, queue, recent runs, doctor."""
+    try:
+        dash = dashboard.build_dashboard(_root(ctx), recent_runs_limit=recent)
+        if as_json:
+            typer.echo(json.dumps(dash, indent=2, default=str))
+        else:
+            typer.echo(dashboard.format_dashboard_text(dash), nl=False)
     except (VidhError, ValidationError, OSError) as exc:
         _die(exc)
 

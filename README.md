@@ -249,7 +249,8 @@ These aren't guidelines — they're enforced in code and CI:
 | `vidh ledger sync [--online]` | Read-only refresh of external advisory state for findings |
 | `vidh export findings` | `FINDINGS.md`-style markdown table |
 | `vidh safety check` | Static safety grep-gate over the source |
-| `vidh doctor` | Environment + workspace health check (git/gh, ledger, cards, findings, safety gate) |
+| `vidh dashboard [--json]` | Read-only workspace overview: targets, card coverage, queue, recent runs, doctor |
+| `vidh doctor` | Environment + workspace health check (git/gh, safety gate, ledger, cards, findings) |
 
 Step-by-step guides: [`docs/run-an-audit.md`](docs/run-an-audit.md) ·
 [`docs/agent-orchestration.md`](docs/agent-orchestration.md) ·
@@ -310,7 +311,7 @@ human review/submission.
 | Phase 1 — end-to-end replay pipeline | ✅ Done |
 | Phase 2 — pattern library + candidate disciplines | ✅ Done |
 | Phase 3 — agent orchestration | ✅ Briefs with methodology + structured result contracts, budgets, run ledger, tool allowlists, validated result ingestion; bring your own agent CLI |
-| Phase 4 — scale & operator workflow | ✅ Queue/lock, lab helpers, ledger sync, export, 11 fixtures, `doctor`, docs |
+| Phase 4 — scale & operator workflow | ✅ Queue/lock, lab helpers, ledger sync, export, 11 fixtures, `doctor`, `dashboard`, completion, docs |
 
 Tested with `pytest` (offline), `ruff`, and a safety grep-gate; CI runs all three on Python
 3.11, 3.12 and 3.13, and `v*` tags publish wheels + sdist via GitHub Releases.

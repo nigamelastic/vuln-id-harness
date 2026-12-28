@@ -175,3 +175,23 @@ Append-only record of implementation decisions, per `BUILDER-AGENTS.md`.
   (safety rails, replay fixtures ×11, pattern library, agent runtime with structured
   ingestion, queue/lock, lab helpers, ledger sync, doctor, CI matrix + release workflow).
   Future work is additive (new fixtures/cards, additional backends, PyPI publishing).
+
+## 2026-12-28 — v1.1.0 (operator experience: dashboard, completion, stub agent, publish CI)
+
+- **`vidh dashboard` [--json]**: read-only workspace overview — targets with card coverage,
+  queue status per target, recent agent runs with ingested state, and doctor summary counts
+  (ok/warn/fail).
+- **Shell completion**: `vidh --install-completion` / `--show-completion` (Typer 0.30
+  completion options enabled).
+- **`examples/stub-agent.py`**: demo host agent CLI implementing `sweep` + `poc-verifier`
+  with canned `json vidh-result` blocks, plus `examples/README.md` walkthrough for trying
+  `vidh agent pipeline ... --backend-cmd "python examples/stub-agent.py" --verify` without
+  an LLM.
+- **`publish.yml`**: manual PyPI publish workflow (trusted publishing, id-token only) on
+  `workflow_dispatch`; PyPI name `vidh` confirmed available.
+- Tests: `tests/test_dashboard.py` (empty/intake-only/audited workspaces, text+JSON CLI,
+  agent-run rows from the pipeline, CLI end-to-end with stub agent) + `tests/test_agent_pipeline.py`
+  stub-agent CLI test.
+- README/ROADMAP/CHANGELOG updated; version remains 1.0.0 (this adds operator UX on the v1
+  stable surface).
+
