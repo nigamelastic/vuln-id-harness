@@ -140,13 +140,14 @@ Acceptance criteria:
 
 ## Phase 4 — Scale, polish, and operator workflow
 
-**Status:** ◐ Implemented in v0.2.0–v0.3.0: multi-target audit queue with atomic
+**Status:** ◐ Implemented through v1.1.0: multi-target audit queue with atomic
 claim/lock and isolated workspaces (`vidh audit enqueue|next|queue`), read-only
 `ledger sync --online`, `export findings`, 11 replay fixtures covering 10 primary CWE
 classes plus a parser-differential case (full Phase 4 class checklist), lab helpers
 (`vidh lab init` with localhost-only compose starter + two synthetic identities + PoC
-scaffold), metadata canary in the lab runner, `vidh doctor` workspace health checks, and
-operator docs in `docs/`.
+scaffold), metadata canary in the lab runner, `vidh doctor` workspace health checks,
+`vidh dashboard` text/JSON overview with queue and recent-run state, shell completion,
+stub-agent example, and operator docs in `docs/`.
 
 **Goal:** make it usable across many targets with low operator friction.
 
