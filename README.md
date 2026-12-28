@@ -243,7 +243,7 @@ These aren't guidelines — they're enforced in code and CI:
 | `vidh handoff <target>` | Write the local human-submission package (never submits) |
 | `vidh chain add <target> ...` | Record a verified chain (per-link evidence, end-state scored) |
 | `vidh brief render <target> --role ... [--finding ID]` | Render a fresh-context role brief (methodology excerpts + quarantine) |
-| `vidh agent run\|ingest\|runs\|grants` | Run a role task (`--finding`, `--ingest`), apply a structured result, inspect runs/grants |
+| `vidh agent run\|pipeline\|ingest\|runs\|grants` | Run role tasks or the full sweep→verify→verifier(→report) pipeline; apply structured results; inspect runs/grants |
 | `vidh card list\|validate` | Inspect or validate the pattern library |
 | `vidh replay <fixture-dir>` | Run a replay fixture end-to-end offline |
 | `vidh ledger sync [--online]` | Read-only refresh of external advisory state for findings |
@@ -268,6 +268,10 @@ brief on stdin:
 uv run vidh agent run owner/repo --role sweep \
   --backend-cmd "<your-agent-cli> --non-interactive" \
   --task-ref sweep-1 --timeout 900 --ingest
+
+# or chain sweep -> local verify -> verifier (-> report) in one command:
+uv run vidh agent pipeline owner/repo \
+  --backend-cmd "<your-agent-cli> --non-interactive" --timeout 900 --verify
 ```
 
 Each run gets a fresh brief (tool grant, cards, the role's methodology excerpts, hard
@@ -293,6 +297,12 @@ everything still works. Details and JSON schemas: `docs/agent-orchestration.md`.
 ---
 
 ## Project status
+
+**v1.0.0** — all roadmap phases complete. An operator can go from
+`vidh intake add` → `vidh audit start` → agent sweep (or `vidh agent pipeline`) →
+`vidh verify run` / `vidh candidate gate` → `vidh report gen` → `vidh handoff` and produce
+a filing-ready package, with the only manual steps being PoC authoring and the final
+human review/submission.
 
 | Area | Status |
 |---|---|

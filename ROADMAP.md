@@ -1,5 +1,11 @@
 # ROADMAP — phased build plan
 
+**v1.0.0 status:** Phases 0–4 are complete (see per-phase status below). The v1 definition
+of done — an operator can run `vidh intake add` → `vidh audit start` → agent sweep →
+`vidh candidate`/`verify`/`gate` → `vidh report gen` → `vidh handoff` (or the one-command
+`vidh agent pipeline`) and produce a filing-ready package with no manual file wrangling
+beyond PoC authoring, review, and submission — is met and covered by tests.
+
 Build in order. Do not start Phase N+1 until Phase N acceptance criteria pass. Each phase ends
 with a working, tested increment committed to git. The harness is **identification-only** and
 **disclosure-safe** (see `README.md` §2) — every phase must preserve those invariants.

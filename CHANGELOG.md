@@ -6,6 +6,26 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-28
+
+First stable release. All roadmap phases (0–4) are complete: an operator can go from
+`vidh intake add` → `vidh audit start` → agent sweep (`vidh agent pipeline`) →
+`vidh verify run` / `vidh candidate gate` → `vidh report gen` → `vidh handoff` with only
+PoC authoring, review, and submission left manual.
+
+### Added
+
+- **`vidh agent pipeline <target> [--verify] [--report]`**: one-command orchestration —
+  sweep agent task + structured-result ingestion, then (with `--verify`) per-candidate
+  local lab verification (`vidh verify run` where a lab is staged) followed by a
+  finding-scoped poc-verifier agent task with verdict ingestion, and (with `--report`) a
+  report-writer task for FINDING candidates. Per-candidate failures are recorded in the
+  JSON summary without aborting the rest; a failed sweep aborts with exit 1. The pipeline
+  never auto-gates (four-gate `candidate gate` remains an explicit operator action).
+- Tests for the pipeline with a role-dispatching fake host agent (sweep-only, verify +
+  confirmed/denied verdicts, sweep-failure abort, report-skip) plus a CLI end-to-end stub
+  test — 202 tests total.
+
 ## [0.4.0] — 2026-12-28
 
 ### Added

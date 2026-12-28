@@ -158,3 +158,20 @@ Append-only record of implementation decisions, per `BUILDER-AGENTS.md`.
   create` (uses GITHUB_TOKEN; not an advisory submission path).
 - **Docs**: `docs/agent-orchestration.md` added; README/run-an-audit/ROADMAP updated.
 - **Version**: 0.4.0.
+
+## 2026-12-28 — v1.0.0 (agent pipeline, first stable release)
+
+- **`workflow.run_agent_pipeline`**: chains `run_agent_task(sweep)` + ingestion, then
+  (optional `--verify`) per-candidate lab verification via `verify_candidate` (only when
+  `labs/<id>/lab.json` exists and the candidate is TRIAGED/REPRODUCED/FIX-TESTED) and a
+  finding-scoped `poc-verifier` task + verdict ingestion (only when REPRODUCED/FIX-TESTED),
+  then (optional `--report`) a `report-writer` task for FINDING candidates. Per-candidate
+  failures are recorded in the summary (`verify_error`, `verifier_ingest_error`,
+  `skipped-no-lab`) without aborting; a non-completed sweep or failed sweep ingestion
+  aborts the pipeline (`aborted: true`, CLI exit 1, summary still printed). The pipeline
+  never calls `candidate_gate`; gating remains an explicit operator step.
+- **CLI**: `vidh agent pipeline <target> --backend-cmd ... [--verify] [--report]`.
+- **v1.0.0**: declared stable — all Phase 0–4 acceptance criteria are met and tested
+  (safety rails, replay fixtures ×11, pattern library, agent runtime with structured
+  ingestion, queue/lock, lab helpers, ledger sync, doctor, CI matrix + release workflow).
+  Future work is additive (new fixtures/cards, additional backends, PyPI publishing).

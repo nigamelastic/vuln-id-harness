@@ -185,6 +185,8 @@ uv run vidh chain add owner/repo --ids FIND-repo-001,FIND-repo-002 \
 export VIDH_AGENT_CMD="<your-agent-cli> --some-flag"   # or pass --backend-cmd
 uv run vidh agent run owner/repo --role sweep --task-ref sweep-1 --timeout 600 --ingest
 uv run vidh agent run owner/repo --role poc-verifier --finding FIND-repo-001 --ingest
+# or chain sweep -> (verify + verifier) -> (report) in one command:
+uv run vidh agent pipeline owner/repo --timeout 900 --verify
 uv run vidh agent ingest owner/repo run-3                # or ingest a completed run later
 uv run vidh agent runs owner/repo --json
 uv run vidh agent runs owner/repo --mark-stale 3600     # kill/mark-stale path for hung tasks

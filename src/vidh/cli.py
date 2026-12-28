@@ -795,6 +795,45 @@ def _parse_run_id(raw: str) -> int:
     return value
 
 
+@agent_app.command("pipeline")
+def agent_pipeline_cmd(
+    ctx: typer.Context,
+    target: str = typer.Argument(...),
+    backend_cmd: str | None = typer.Option(
+        None, "--backend-cmd", help="Host agent CLI argv (defaults to $VIDH_AGENT_CMD)."
+    ),
+    task_prefix: str = typer.Option("pipeline", "--task-prefix"),
+    timeout: int = typer.Option(600, "--timeout", help="Per-task wall-clock budget in seconds."),
+    max_turns: int = typer.Option(1, "--max-turns"),
+    stale_after: int = typer.Option(3600, "--stale-after", help="Mark older running tasks stale (seconds)."),
+    do_verify: bool = typer.Option(
+        False, "--verify", help="Run lab PoCs (where staged) + verifier agent per new candidate."
+    ),
+    do_report: bool = typer.Option(False, "--report", help="Also run the report-writer agent for FINDING candidates."),
+) -> None:
+    """Run sweep -> (verify + verifier) -> (report) with structured-result ingestion at each step."""
+    try:
+        raw_cmd = backend_cmd or os.environ.get("VIDH_AGENT_CMD", "")
+        if not raw_cmd.strip():
+            raise VidhError("no backend command: pass --backend-cmd or set VIDH_AGENT_CMD")
+        backend = SubprocessBackend(shlex.split(raw_cmd))
+        budget = AgentBudget(max_turns=max_turns, max_wall_sec=timeout, stale_after_sec=stale_after)
+        res = workflow.run_agent_pipeline(
+            _root(ctx),
+            target,
+            backend=backend,
+            budget=budget,
+            task_prefix=task_prefix,
+            do_verify=do_verify,
+            do_report=do_report,
+        )
+        typer.echo(json.dumps(res, indent=2))
+        if res.get("aborted") or res.get("errors"):
+            raise typer.Exit(code=1)
+    except (VidhError, ValidationError, OSError, ValueError) as exc:
+        _die(exc)
+
+
 @agent_app.command("ingest")
 def agent_ingest_cmd(
     ctx: typer.Context,

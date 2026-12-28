@@ -35,6 +35,31 @@ uv run vidh agent grants
 `vidh agent ingest <target> <run-id>` later. Only `completed` runs can be ingested, and a
 run can be ingested at most once.
 
+## One-command pipeline
+
+`vidh agent pipeline` chains the steps above into one invocation:
+
+```bash
+uv run vidh agent pipeline owner/repo \
+  --backend-cmd "<your-agent-cli> --non-interactive" \
+  --timeout 900 --verify
+```
+
+1. **sweep** agent task → ingest (hypotheses, candidates, card outcomes).
+2. With `--verify`, for each new candidate: if a lab is staged at
+   `labs/<id>/lab.json` and the candidate is `TRIAGED`/`REPRODUCED`, run
+   `vidh verify run` (local-only network guard, captured observed output), then run the
+   **poc-verifier** agent with the quarantined finding in its brief and ingest the verdict.
+   Per-candidate failures (no lab, no output, denied verdict) are recorded in the JSON
+   summary and do not abort the remaining candidates.
+3. With `--report`, run the **report-writer** agent for any `FINDING` candidates and
+   ingest report generation (skipped with a note when there are no FINDINGs).
+
+The pipeline never auto-gates candidates: `REPRODUCED` + a verifier verdict is as far as it
+goes. The four-gate `vidh candidate gate` step (counterevidence, CVSS, novelty, patch)
+remains an explicit operator action. A failed/timed-out sweep aborts the pipeline (exit 1)
+with the JSON summary still printed.
+
 ## Roles and tool grants
 
 | Role | Filesystem | Shell | Network | Allowed tools |

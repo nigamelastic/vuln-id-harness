@@ -1337,3 +1337,160 @@ def list_agent_runs_for_target(root: str | Path, target: str) -> list[dict]:
     paths = _paths(root, target)
     with connect(root / "ledger.sqlite") as conn:
         return [dict(row) for row in list_agent_runs(conn, paths.repo)]
+
+
+# --------------------------------------------------------------------------- agent pipeline (Phase 3 capstone)
+
+
+def run_agent_pipeline(
+    root: str | Path,
+    target: str,
+    *,
+    backend,
+    budget=None,
+    task_prefix: str = "pipeline",
+    do_verify: bool = False,
+    do_report: bool = False,
+) -> dict:
+    """Run sweep -> (optional per-candidate verify + verifier) -> (optional report) agent pipeline.
+
+    Each agent task is executed with `run_agent_task` (fresh brief, budgets, ledger,
+    artifacts) and its structured `json vidh-result` block is ingested through the audited
+    workflow functions. Per-candidate failures are recorded in the summary and do not abort
+    the remaining candidates; a failed sweep aborts the pipeline.
+    """
+    from . import agent_ingest
+    from .agents import AgentBudget
+
+    root = config.require_initialized(root)
+    budget = budget or AgentBudget()
+    paths = _paths(root, target)
+    config.load_intake(paths)
+    load_plan(paths)
+    prefix = one_line(task_prefix) or "pipeline"
+    summary: dict = {
+        "target": paths.repo,
+        "task_prefix": prefix,
+        "do_verify": do_verify,
+        "do_report": do_report,
+        "aborted": False,
+        "errors": [],
+        "candidates": [],
+    }
+
+    sweep_run = run_agent_task(
+        root,
+        target,
+        role="sweep",
+        backend=backend,
+        budget=budget,
+        task_ref=f"{prefix}-sweep",
+    )
+    summary["sweep"] = {
+        "run_id": sweep_run["run_id"],
+        "status": sweep_run["status"],
+        "exit_code": sweep_run["exit_code"],
+    }
+    if sweep_run["status"] != "completed":
+        summary["aborted"] = True
+        summary["errors"].append(
+            f"sweep run-{sweep_run['run_id']} ended with status {sweep_run['status']} "
+            f"(exit_code={sweep_run['exit_code']}); pipeline aborted"
+        )
+        return summary
+
+    try:
+        ingested = agent_ingest.ingest_agent_run(root, target, sweep_run["run_id"])
+    except Exception as exc:
+        summary["aborted"] = True
+        summary["errors"].append(f"sweep ingestion failed: {exc}")
+        return summary
+    summary["sweep"]["ingest"] = ingested
+    candidate_ids = [c["id"] for c in ingested.get("candidates", [])]
+
+    candidate_summaries: list[dict] = []
+    for fid in candidate_ids:
+        entry: dict = {"id": fid}
+        fpath = paths.findings_dir / f"{fid}.md"
+        entry["status_before"] = load_finding(fpath).meta.status
+        if do_verify:
+            lab_file = paths.labs_dir / fid / "lab.json"
+            status_now = load_finding(fpath).meta.status
+            if lab_file.exists() and status_now in {"TRIAGED", "REPRODUCED", "FIX-TESTED"}:
+                try:
+                    vres = verify_candidate(root, target, fid)
+                    entry["verify"] = {
+                        "exit_code": vres["exit_code"],
+                        "status": vres["status"],
+                        "canary_hits": len(vres["canary_hits"]),
+                    }
+                except Exception as exc:
+                    entry["verify_error"] = f"{type(exc).__name__}: {exc}"
+            elif lab_file.exists():
+                entry["verify_error"] = f"candidate is {status_now}; verify needs TRIAGED/REPRODUCED/FIX-TESTED"
+            else:
+                entry["verify"] = "skipped-no-lab"
+
+            status_after = load_finding(fpath).meta.status
+            entry["status_after_verify"] = status_after
+            if status_after in {"REPRODUCED", "FIX-TESTED"}:
+                vrun = run_agent_task(
+                    root,
+                    target,
+                    role="poc-verifier",
+                    backend=backend,
+                    budget=budget,
+                    task_ref=f"{prefix}-verify-{fid}",
+                    finding_id=fid,
+                )
+                entry["verifier_run_id"] = vrun["run_id"]
+                entry["verifier_status"] = vrun["status"]
+                if vrun["status"] == "completed":
+                    try:
+                        ving = agent_ingest.ingest_agent_run(root, target, vrun["run_id"])
+                        entry["verdict"] = ving.get("verdict")
+                        entry["verifier_ingest"] = ving
+                    except Exception as exc:
+                        entry["verifier_ingest_error"] = f"{type(exc).__name__}: {exc}"
+                else:
+                    entry["verifier_ingest_error"] = f"verifier run ended {vrun['status']}"
+        entry["status_final"] = load_finding(fpath).meta.status
+        candidate_summaries.append(entry)
+    summary["candidates"] = candidate_summaries
+
+    if do_report:
+        finding_ids: list[str] = []
+        for entry in candidate_summaries:
+            fid = entry["id"]
+            if load_finding(paths.findings_dir / f"{fid}.md").meta.status == "FINDING":
+                finding_ids.append(fid)
+        if finding_ids:
+            rrun = run_agent_task(
+                root,
+                target,
+                role="report-writer",
+                backend=backend,
+                budget=budget,
+                task_ref=f"{prefix}-report",
+            )
+            summary["report"] = {"run_id": rrun["run_id"], "status": rrun["status"]}
+            if rrun["status"] == "completed":
+                try:
+                    summary["report"]["ingest"] = agent_ingest.ingest_agent_run(root, target, rrun["run_id"])
+                except Exception as exc:
+                    summary["errors"].append(f"report ingestion failed: {exc}")
+            else:
+                summary["errors"].append(f"report run-{rrun['run_id']} ended {rrun['status']}")
+        else:
+            summary["report"] = {"skipped": "no FINDING candidates to report"}
+
+    with connect(root / "ledger.sqlite") as conn:
+        _event(
+            paths,
+            conn,
+            "agent.pipeline",
+            prefix,
+            f"candidates={len(candidate_summaries)} verify={do_verify} report={do_report} "
+            f"errors={len(summary['errors'])}",
+        )
+    return summary
