@@ -1,0 +1,113 @@
+{
+  "name": "label-studio-3-asyncpage-upload-xss",
+  "description": "Replay of filed finding label-studio-3 / GHSA-8gp2-rp6f-gcp5: uploaded HTML served with CSP: sandbox is swapped into the app origin by AsyncPage (which ignores the response CSP) and executes as the victim (stored XSS, CWE-79; incomplete sandbox fix). Derived from cve-hunt-tracker submissions/label-studio-asyncpage-upload-html-swap.md; sanitized and self-contained.",
+  "intake": {
+    "repo": "HumanSignal/label-studio",
+    "url": "https://github.com/HumanSignal/label-studio",
+    "ecosystem": "pypi",
+    "default_branch": "main",
+    "audit_commit": "a619735b",
+    "latest_tag": "v1.23.2",
+    "latest_release_commit": "df96d791",
+    "channel": "github-pvr",
+    "contact": "https://github.com/HumanSignal/label-studio/security/advisories/new",
+    "policy_url": "https://github.com/HumanSignal/label-studio/security/policy",
+    "cna": "GitHub (CNA-2019-0009)",
+    "cvss_version": "3.1",
+    "ai_disclosure": "true"
+  },
+  "surfaces": [
+    "web_sessions",
+    "parsers_files"
+  ],
+  "candidate": {
+    "title": "Stored XSS: uploaded HTML bypasses the upload CSP sandbox through AsyncPage page-swaps (incomplete fix)",
+    "class": "CWE-79 Stored XSS (incomplete sandbox fix bypass)",
+    "component": "web/apps/labelstudio/src/app/AsyncPage/AsyncPage.jsx:43-78,195-203,254-299; label_studio/data_import/api.py:1007-1031",
+    "source": "card-10",
+    "summary": "Label Studio serves uploaded files at /data/upload/... with Content-Type text/html and Content-Security-Policy: sandbox (safe on direct navigation). The SPA's AsyncPage intercepts same-origin link clicks, fetches the response, and swaps its HTML into the app document using only origin + content-type checks — it never reads the response CSP. A project member can upload evil.html, place a relative link to it in project instructions, and when the victim clicks the link the sandbox header is discarded and the script runs in the Label Studio app origin with the victim's session.",
+    "preconditions": "- Attacker position: ordinary authenticated org member (can import files and PATCH project expert_instruction in the shared org project).\n- Required config: default Label Studio OSS (ENABLE_CSP default, LS_CSP_REPORT_ONLY default true); two users in one org.\n- Reachability: victim opens the project's Data Manager/labeling view and clicks the instruction link once (UI:R).",
+    "root_cause": "AsyncPage.loadAsyncPage accepts same-origin text/html responses without inspecting Content-Security-Policy: sandbox, and isVisitable only excludes cross-origin/presign/resolve/target/download links; swapNodes + reInsertScripts then execute attacker HTML/JS in the app document, where app CSP is report-only and permits inline/blob scripts.",
+    "attacker_gain": "Stored XSS in the Label Studio application origin as the victim: attacker-controlled script runs with the victim's session (read session/JWT/CSRF state, call /api/* as the victim, read/modify projects, annotations, webhooks, storage credentials; privilege escalation when the victim is org admin).",
+    "bypass": true
+  },
+  "lab": {
+    "command": [
+      "{python}",
+      "poc/test_asyncpage_upload_xss.py"
+    ],
+    "cwd": "labs/{finding_id}",
+    "poc_path": "labs/{finding_id}/poc/test_asyncpage_upload_xss.py",
+    "timeout_sec": 30
+  },
+  "poc_dir": "poc",
+  "observed_contains": [
+    "direct navigation -> execution_origin=opaque script_executed=False (safe)",
+    "loadAsyncPage response decision (unpatched): app-page",
+    "AsyncPage swap -> execution_origin=app script_executed=True",
+    "STOLEN victim session token in page context: victim-session-token-CANARY",
+    "FAILED: uploaded sandboxed HTML swapped into app origin and executed as victim (stored XSS, incomplete sandbox fix)"
+  ],
+  "patch_file": "patch/label-studio-asyncpage-upload-html-swap.patch",
+  "gate": {
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "confidence": "High",
+    "counterevidence": {
+      "strongest_case_against": "Within one OSS organization members can edit shared projects; exploitation requires the victim to click the link (UI:R); app CSP is report-only by default so execution depends on the app-origin policy staying permissive.",
+      "rationale": "Deterministic local model reproduces the exact decision path: direct navigation stays opaque/safe, AsyncPage treats the sandboxed upload as an app page (response CSP ignored), swaps it, and the synthetic session canary is exposed in app origin; verified on commit a619735b and release v1.23.2.",
+      "severity_change": "Lower if AsyncPage refuses CSP:sandbox responses or app CSP is enforced (not report-only); raise if no click is required (e.g. auto-loaded link/PDF render) or if an org admin is guaranteed."
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:H/I:H/A:N",
+    "cvss_justification": "AV:N (web app); AC:L (normal upload + PATCH + link); PR:L (ordinary org member); UI:R (victim clicks instruction link once); S:C (script crosses from uploaded sandboxed file into app origin with victim session); C:H/I:H (full victim API/session access); A:N. 8.7 High, matching the filed submission and project anchor GHSA-f3gx-jhwx-w7pr (task-data XSS, 9.0 with UI:R).",
+    "cvss_anchors": "Project anchor: GHSA-jw3p-qv7v-xrvr (upload document sandbox for the same /data/upload endpoint, PLT-1796) and GHSA-f3gx-jhwx-w7pr (task-data XSS scored 9.0 with UI:R). This bypass targets the same upload sandbox via AsyncPage; same High band (8.7) with UI:R and S:C.",
+    "cvss_checks": "Rejected: Medium (script executes in app origin with victim's full session — C:H/I:H, S:C); rejected Critical 9.8 (requires one click UI:R and authenticated org member PR:L); accepted trust-model note: same-org members are semi-trusted but this crosses the user/admin boundary.",
+    "verifier_verdict": "Independent verifier re-ran the local replica on cited commit a619735b and release v1.23.2: direct nav opaque/safe; AsyncPage swap executes in app origin and exposes session canary; patched CSP-sandbox refusal blocks swap while normal app pages stay swappable; verdict: confirmed.",
+    "fix_verification": {
+      "original": "GHSA-jw3p-qv7v-xrvr upload sandbox (PLT-1796) + AsyncPage hardening becac695 (PLT-2162): intended invariant: uploaded HTML served with CSP: sandbox must never execute in the app origin, and AsyncPage must not swap sandboxed or file endpoints into the app document.",
+      "retest": "PoC re-run on fixed code: loadAsyncPage reads Content-Security-Policy and refuses sandbox responses; execution_origin stays opaque, script_executed=False; session canary not exposed; 5/5 checks pass.",
+      "adjacent": "Tried direct navigation (already sandboxed), /presign/ and /resolve/ links (excluded by isVisitable), cross-origin/target/download links (excluded), alternate upload response with missing content-type + CSP:sandbox (also refused), normal app page with report-only CSP (still swappable).",
+      "depth": "root-cause",
+      "verdict": "incomplete-fix confirmed; patch verified"
+    },
+    "novelty": {
+      "queries": [
+        "repo:HumanSignal/label-studio AsyncPage loadAsyncPage Content-Security-Policy sandbox",
+        "repo:HumanSignal/label-studio /data/upload XSS AsyncPage",
+        "repo:HumanSignal/label-studio swapContent reInsertScripts XSS",
+        "repos/HumanSignal/label-studio/security-advisories (27 advisories reviewed)",
+        "OSV/NVD package label-studio: uploaded HTML sandbox AsyncPage XSS",
+        "cve-hunt-tracker local findings dataset"
+      ],
+      "matches": "GHSA-jw3p-qv7v-xrvr (upload document sandbox fix, PLT-1796) and AsyncPage hardening commit becac695 (PLT-2162: origin/redirect/content-type checks) are the prior fixes being bypassed; none reads response CSP:sandbox; no public duplicate or issue for this swap",
+      "assessment": "Explicit incomplete-fix bypass: the upload sandbox holds on direct navigation, but AsyncPage's origin/content-type-only acceptance ignores the response CSP and swaps sandboxed HTML into the app origin.",
+      "checked_at": "2026-12-24"
+    },
+    "patch": "patch/label-studio-asyncpage-upload-html-swap.patch",
+    "regression_result": "Backend chain test failed before patch (sandbox swap executed as victim); after AsyncPage CSP:sandbox check patch: swap refused, direct navigation sandbox intact, normal app page swap unaffected; browser harness confirms blob-script re-insertion blocked.",
+    "disposition": "finding"
+  },
+  "expected": {
+    "status": "FINDING",
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:H/I:H/A:N",
+    "advisory": "GHSA-8gp2-rp6f-gcp5",
+    "report_sections": 10,
+    "handoff_files": [
+      "REPORT.md",
+      "PATCH.diff",
+      "CHECKLIST.md",
+      "SUBMISSION-STEPS.md",
+      "metadata.json"
+    ]
+  }
+}

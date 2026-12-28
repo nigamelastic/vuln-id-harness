@@ -11,7 +11,7 @@ from typing import NoReturn
 import typer
 from pydantic import ValidationError
 
-from . import __version__, config, dupcheck, labkit, ledgersync, replay, report, workflow
+from . import __version__, config, doctor, dupcheck, labkit, ledgersync, replay, report, workflow
 from . import cards as cards_mod
 from .agents import ROLE_NAMES, AgentBudget, SubprocessBackend
 from .errors import VidhError
@@ -87,6 +87,26 @@ def init(ctx: typer.Context) -> None:
     try:
         info = workflow.init(_root(ctx))
         typer.echo(json.dumps(info, indent=2))
+    except (VidhError, ValidationError, OSError) as exc:
+        _die(exc)
+
+
+@app.command("doctor")
+def doctor_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Check environment + workspace health (git/gh, safety gate, ledger, pattern library, findings)."""
+    try:
+        res = doctor.run_doctor(_root(ctx))
+        if as_json:
+            typer.echo(json.dumps(res, indent=2))
+        else:
+            for c in res["checks"]:
+                typer.echo(f"[{c['status']:<4}] {c['name']:<20} {c['detail']}")
+            typer.echo("OK" if res["ok"] else "FAILED")
+        if not res["ok"]:
+            raise typer.Exit(code=1)
     except (VidhError, ValidationError, OSError) as exc:
         _die(exc)
 
@@ -690,10 +710,11 @@ def brief_render_cmd(
     ctx: typer.Context,
     target: str = typer.Argument(...),
     role: str = typer.Option(..., "--role", help="sweep | poc-verifier | chain-analyst | report-writer"),
+    finding: str | None = typer.Option(None, "--finding", help="Include a candidate finding (quarantined)."),
 ) -> None:
-    """Render a fresh-context role brief with tool grants and untrusted-input quarantine."""
+    """Render a fresh-context role brief with tool grants, methodology excerpts, and input quarantine."""
     try:
-        path = workflow.render_brief(_root(ctx), target, role)
+        path = workflow.render_brief(_root(ctx), target, role, finding_id=finding)
         typer.echo(str(path))
     except (VidhError, ValidationError, OSError) as exc:
         _die(exc)

@@ -25,7 +25,7 @@ It stops at the report. **A human always reviews and submits.**
   a novelty record, calibrated CVSS, and an independent verifier verdict.
 - **Stays safe and local.** PoCs run only against local labs behind a localhost-only network
   guard. The harness has no code path to submit advisories, post issues, or send email.
-- **Works offline.** Eight demo fixtures replay real filed findings end-to-end without
+- **Works offline.** Eleven demo fixtures replay real filed findings end-to-end without
   touching the network.
 
 ---
@@ -45,10 +45,16 @@ copy of a real filed finding: intake → audit plan → candidate → local PoC 
 guard → duplicate check → four gates + CVSS + counterevidence → 10-section report →
 handoff package. You'll see a JSON summary with `"passed": true` and `"status": "FINDING"`.
 
-Replay all eight fixtures:
+Replay all eleven fixtures:
 
 ```bash
 make replay
+```
+
+Check that your environment and workspace are healthy with:
+
+```bash
+uv run vidh doctor
 ```
 
 ---
@@ -158,8 +164,8 @@ audit. (`docs/add-a-pattern-card.md` walks through it.)
 
 ### Replay fixtures
 
-Offline, sanitized replays of real filed findings. Eight fixtures covering eight primary
-CWE classes:
+Offline, sanitized replays of real filed findings. Eleven fixtures covering ten primary
+CWE classes plus a parser-differential case:
 
 | Fixture | Class | Filed as |
 |---|---|---|
@@ -171,6 +177,9 @@ CWE classes:
 | `sglang-2-magi2-pickle-rce` | Checkpoint pickle RCE (CWE-502) | GHSA-4h34-5pgw-wqp4 |
 | `khoj-2-magic-link-login-csrf` | Login CSRF (CWE-352) | GHSA-qrxf-5rc8-pmwh |
 | `invokeai-1-private-style-preset-idor` | Cross-user IDOR (CWE-639/863) | GHSA-qqgq-3rm6-vf82 |
+| `label-studio-3-asyncpage-upload-xss` | Stored XSS via sandbox-ignoring page swap (CWE-79) | GHSA-8gp2-rp6f-gcp5 |
+| `pypdf-1-xform-budget-amplification` | Amplified DoS via budget multiplication (CWE-400/407) | GHSA-f8v9-9gm3-ffp2 |
+| `ragflow-1-exesql-dsn-injection` | Parser-differential DSN injection SSRF (CWE-918/88) | GHSA-8jjx-7959-p6jq |
 
 More in [`fixtures/README.md`](fixtures/README.md); how to add one in
 [`docs/add-a-replay-fixture.md`](docs/add-a-replay-fixture.md).
@@ -233,13 +242,14 @@ These aren't guidelines — they're enforced in code and CI:
 | `vidh report gen <target> <id>` | Render the 10-section report for a FINDING |
 | `vidh handoff <target>` | Write the local human-submission package (never submits) |
 | `vidh chain add <target> ...` | Record a verified chain (per-link evidence, end-state scored) |
-| `vidh brief render <target> --role ...` | Render a fresh-context role brief |
+| `vidh brief render <target> --role ... [--finding ID]` | Render a fresh-context role brief (methodology excerpts + quarantine) |
 | `vidh agent run\|runs\|grants` | Run a role task with budgets/ledger/stale handling, or inspect grants |
 | `vidh card list\|validate` | Inspect or validate the pattern library |
 | `vidh replay <fixture-dir>` | Run a replay fixture end-to-end offline |
 | `vidh ledger sync [--online]` | Read-only refresh of external advisory state for findings |
 | `vidh export findings` | `FINDINGS.md`-style markdown table |
 | `vidh safety check` | Static safety grep-gate over the source |
+| `vidh doctor` | Environment + workspace health check (git/gh, ledger, cards, findings, safety gate) |
 
 Step-by-step guides: [`docs/run-an-audit.md`](docs/run-an-audit.md) ·
 [`docs/triage-a-candidate.md`](docs/triage-a-candidate.md) ·
@@ -271,10 +281,10 @@ human or agent manually — everything still works.
 | Area | Status |
 |---|---|
 | Phase 0 — skeleton + safety rails | ✅ Done |
-| Phase 1 — end-to-end replay pipeline | ✅ Done (8 fixtures) |
+| Phase 1 — end-to-end replay pipeline | ✅ Done |
 | Phase 2 — pattern library + candidate disciplines | ✅ Done |
-| Phase 3 — agent orchestration | ✅ Operator-driven runtime (briefs, budgets, run ledger, tool allowlists); bring your own agent CLI |
-| Phase 4 — scale & operator workflow | ✅ Queue/lock, lab helpers, ledger sync, export, 8 fixtures, docs |
+| Phase 3 — agent orchestration | ✅ Operator-driven runtime (methodology-rich briefs, budgets, run ledger, tool allowlists); bring your own agent CLI |
+| Phase 4 — scale & operator workflow | ✅ Queue/lock, lab helpers, ledger sync, export, 11 fixtures, `doctor`, docs |
 
 Tested with `pytest` (offline), `ruff`, and a safety grep-gate; CI runs all three.
 

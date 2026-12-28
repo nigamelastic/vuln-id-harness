@@ -107,3 +107,25 @@ Append-only record of implementation decisions, per `BUILDER-AGENTS.md`.
   callable (no shell); patches are the operator's tested patches from `cve-hunt-tracker`.
 - **Version**: 0.2.0; README rewritten for approachability, operator docs added under
   `docs/`.
+
+## 2026-12-28 — v0.3.0 (class-complete fixtures, brief excerpts, doctor)
+
+- **Fixtures (11 total)**: added XSS (label-studio-3, CWE-79 incomplete sandbox-fix bypass),
+  amplified DoS (pypdf-1, CWE-400/407 budget multiplication) and parser-differential
+  (ragflow-1, CWE-918/88 ExeSQL DSN injection). pypdf DoS PoC is a deterministic
+  budget-arithmetic model using the filed finding's measured figures (no real allocation or
+  CPU burn). pypdf patch file is a clearly-labeled proposed fix sketch validated in the
+  replica (`--check-fixed`), not an upstream-tested diff; label-studio-3 and ragflow-1
+  patches are the operator's tested patches from `cve-hunt-tracker`. ragflow-1 PoC is a
+  pure DSN-builder/parser model (no sockets). All new PoCs support `--check-fixed`.
+- **Briefs**: `briefs.py` now embeds per-role methodology excerpts (common golden rules +
+  role-specific excerpts copied from METHODOLOGY.md) by default (`include_methodology`
+  opt-out). `workflow.render_brief(..., finding_id=...)` wraps the candidate finding file in
+  the untrusted-data envelope and appends trusted paths (lab.json, verify/gate commands),
+  writing `briefs/<role>-<finding_id>.md`. CLI: `vidh brief render --finding ID`.
+- **Doctor**: `doctor.run_doctor` performs read-only checks (Python, git/gh presence as
+  warn, agent backend env, safety grep-gate over package, workspace init/writability,
+  ledger quick_check + required tables incl. audit_queue/agent_runs, pattern-library
+  validation, target count, finding parseability). Failures exit non-zero; optional tools
+  are warnings only.
+- **Version**: 0.3.0.

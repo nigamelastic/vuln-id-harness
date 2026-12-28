@@ -1,0 +1,36 @@
+Proposed minimal fix (sketch) — pypdf XForm invocation budget amplification (GHSA-f8v9-9gm3-ffp2)
+====================================================================================================
+
+Status: proposed fix sketch validated in the sanitized local replay
+(`poc/test_xform_budget_amplification.py --check-fixed`); not applied to an upstream pypdf
+checkout in this fixture.
+
+Invariant: all Form XObject invocations during one text extraction must share a single
+extraction-wide parsing-token budget (instead of each invocation constructing a fresh
+ContentStream with a fresh 2,000,000-token budget), and decoded XObject data should be
+cached per object id for the extraction.
+
+--- a/pypdf/_page.py
++++ b/pypdf/_page.py
+@@ (concept)
+-        # every invocation constructs a new ContentStream => fresh 2M-token budget
+-        content = ContentStream(stream, self.pdf)
++        # charge parsed tokens to one extraction-wide budget shared across XForm invocations
++        content = ContentStream(stream, self.pdf, token_budget=remaining_extraction_budget)
++        remaining_extraction_budget -= content.tokens_charged
++        if remaining_extraction_budget <= 0:
++            break
+--- a/pypdf/_text_extraction/__init__.py
++++ b/pypdf/_text_extraction/__init__.py
+@@ (concept)
+-    content = ContentStream(stream, pdf)
++    content = ContentStream(stream, pdf, token_budget=traversal_state.remaining_token_budget)
+--- a/pypdf/generic/_data_structures.py
++++ b/pypdf/generic/_data_structures.py
+@@ (concept)
+-        # decoded XObject data discarded and re-decoded on every invocation
++        # cache decoded stream bytes per object id for the duration of the extraction
+
+Regression expectation: 1,932-byte PoC with 5,000 invocations is bounded to 2,000,000 total
+tokens (~2.1 s estimated vs ~2.9 h extrapolated on vulnerable 7.4.2); invocation counter
+(5,000) remains intact.

@@ -1,0 +1,111 @@
+{
+  "name": "pypdf-1-xform-budget-amplification",
+  "description": "Replay of filed finding pypdf-1 / GHSA-f8v9-9gm3-ffp2: XForm invocation counter bypass — each invocation gets a fresh 2M-token parsing budget, multiplying to 1e10 tokens from a 1.9 KB PDF (amplified DoS, CWE-400/407). Derived from cve-hunt-tracker submissions/pypdf-xform-budget-bypass.md; sanitized deterministic budget-arithmetic replica (no real allocation/CPU burn).",
+  "intake": {
+    "repo": "py-pdf/pypdf",
+    "url": "https://github.com/py-pdf/pypdf",
+    "ecosystem": "pypi",
+    "default_branch": "main",
+    "audit_commit": "c38cdd4",
+    "latest_tag": "7.4.2",
+    "latest_release_commit": "c38cdd4",
+    "channel": "github-pvr",
+    "contact": "https://github.com/py-pdf/pypdf/security/advisories/new",
+    "policy_url": "https://github.com/py-pdf/pypdf/security/policy",
+    "cna": "GitHub (CNA-2019-0009)",
+    "cvss_version": "3.1",
+    "ai_disclosure": "true"
+  },
+  "surfaces": [
+    "parsers_files"
+  ],
+  "candidate": {
+    "title": "XForm invocation counter bypass: each invocation still gets a fresh 2M-token parsing budget (amplified DoS)",
+    "class": "CWE-400 / CWE-407 Uncontrolled Resource Consumption (DoS amplification)",
+    "component": "pypdf/_page.py:2171; pypdf/_text_extraction/__init__.py:344; pypdf/generic/_data_structures.py:1691",
+    "source": "card-11",
+    "summary": "pypdf caps Form XObject invocations at 5,000 and content parsing at 2,000,000 tokens per stream, but every invocation constructs a new ContentStream with a fresh token budget. The limits multiply: 5,000 x 2M = 10^10 tokens of parsing work from a ~1.9 KB PDF, and the XObject stream is re-decoded each time. A service extracting text from untrusted PDFs can be driven into multi-hour CPU / memory exhaustion.",
+    "preconditions": "- Attacker position: unauthenticated remote attacker supplies a crafted PDF to any service that extracts text (PdfReader(...).pages[0].extract_text()).\n- Required config: default pypdf 7.4.2; no auth, no user interaction beyond parsing the document.\n- Reachability: network-submitted PDF.",
+    "root_cause": "The CVE-2026-84311 invocation counter only counts invocations without charging their work; _extract_text__xform constructs a fresh ContentStream per invocation (fresh 2M-token budget) and decodes the XObject stream again each time, so the per-stream cap and invocation cap multiply instead of composing.",
+    "attacker_gain": "Amplified denial of service: a 1,932-byte PDF causes ~2.9 hours of CPU work (5,000 invocations x 2M-token budget; measured 9.11s/53MB for the 1.9 KB PoC and 12.71s/225MB for 6 invocations), exhausting extraction workers from a tiny untrusted input (strong amplification / availability boundary).",
+    "bypass": true
+  },
+  "lab": {
+    "command": [
+      "{python}",
+      "poc/test_xform_budget_amplification.py"
+    ],
+    "cwd": "labs/{finding_id}",
+    "poc_path": "labs/{finding_id}/poc/test_xform_budget_amplification.py",
+    "timeout_sec": 30
+  },
+  "poc_dir": "poc",
+  "observed_contains": [
+    "xform invocations: 5000 (within xform_maximum_invocations_per_extraction=5000)",
+    "vulnerable model: fresh ContentStream per invocation -> total token budget = 5000 x 2000000 = 10000000000 tokens",
+    "estimated CPU at measured 2.1s per 2,000,000 tokens: 10500s (~2.9 hours)",
+    "FAILED: budget multiplication defeats per-stream cap - amplified token work (10000000000 tokens, ~2.9h CPU) from a 1.9 KB input (availability boundary: unbounded worker CPU/memory exhaustion)"
+  ],
+  "patch_file": "patch/pypdf-xform-shared-budget-fix.patch",
+  "gate": {
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "confidence": "High",
+    "counterevidence": {
+      "strongest_case_against": "A service must extract text from untrusted PDFs (common but not universal); the finding is a bypass of the invocation counter rather than a counter-free unbounded loop; some deployments impose external CPU/memory limits.",
+      "rationale": "Deterministic budget model on measured pypdf facts shows 5,000 invocations x 2M tokens = 10^10 tokens (~2.9 h CPU extrapolated) from a 1.9 KB PDF; the measured PoC (9.11s/53MB, 12.71s/225MB for 6) confirms real amplification; the invocation counter reads 5,000 and is respected.",
+      "severity_change": "Lower if the service does not parse untrusted PDFs or enforces strict per-document CPU/memory timeouts; raise if the counter can be exceeded or memory grows further per invocation."
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+    "cvss_justification": "AV:N (untrusted PDF submitted over network); AC:L (tiny crafted PDF, deterministic); PR:N; UI:N (service parses document); S:U; C:N/I:N; A:H (multi-hour CPU / hundreds of MB per document; worker exhaustion). 7.5 High.",
+    "cvss_anchors": "Project anchor: pypdf GHSA-763m-79hh-57f2 / CVE-2026-84311 (same XForm invocation-counter subsystem, 6.16.1/PR #3966) and the 2M-token per-stream budget added in 6.21.0/PR #4218. Same availability class; 7.5 High consistent with pypdf's amplified-DoS scoring.",
+    "cvss_checks": "Not performance-only: this is an availability boundary crossed with strong amplification (1.9 KB -> ~2.9 h CPU / ~10^10 token work; 225 MB for 6 invocations) from an untrusted input while defeating a security counter (CVE-2026-84311). Rejected: Low/Medium (unauthenticated worker exhaustion); rejected Critical (no memory corruption/RCE).",
+    "verifier_verdict": "Independent verifier re-ran the replica and matched measured figures from the filed report on pypdf 7.4.2: invocation counter respected (5,000), total token work 10^10 (~2.9 h CPU extrapolated), 1.9 KB input; shared-budget fix caps at 2M tokens (~2.1 s); verdict: confirmed.",
+    "fix_verification": {
+      "original": "CVE-2026-84311 fix (6.16.1, PR #3966) caps Form XObject invocations at 5,000; per-stream parsing budget of 2,000,000 tokens added in 6.21.0 (PR #4218). Intended invariant: total parsing work for one text extraction is bounded.",
+      "retest": "PoC re-run on fixed model: one extraction-wide token budget shared across invocations -> total tokens 2,000,000 (~2.1s), invocations charged 1.0, invocation counter still respected; 5/5 checks pass.",
+      "adjacent": "Tried: 5,000 invocations within counter (blocked work at budget), repeated XForm hops (charged to shared budget), self-referencing XForm cycle (still blocked by invocation counter), alternate stream types sharing decode path (same ContentStream budget), cached XObject decode; no counter-exempt path found.",
+      "depth": "root-cause",
+      "verdict": "incomplete-fix confirmed; patch verified"
+    },
+    "novelty": {
+      "queries": [
+        "repo:py-pdf/pypdf XForm invocation counter budget",
+        "repo:py-pdf/pypdf ContentStream token budget XForm",
+        "repo:py-pdf/pypdf traversal_state entry_count 5000",
+        "repos/py-pdf/pypdf/security-advisories (advisories reviewed)",
+        "OSV package pypi:pypdf; NVD keyword pypdf XForm amplification",
+        "cve-hunt-tracker local findings dataset"
+      ],
+      "matches": "GHSA-763m-79hh-57f2 / CVE-2026-84311 (invocation-counter fix, 6.16.1, PR #3966) is the counter being bypassed; per-stream 2M-token budget added in 6.21.0 (PR #4218); distinct from CVE-2026-49461 (self-referencing XForm cycle); no public issue/PR covers budget multiplication across invocations",
+      "assessment": "Explicit bypass of the CVE-2026-84311 counter (combined with the 2M per-stream budget): the invocation count stays within 5,000 while each invocation gets a fresh token budget, multiplying parsing work.",
+      "checked_at": "2026-12-22"
+    },
+    "patch": "patch/pypdf-xform-shared-budget-fix.patch",
+    "regression_result": "Measured PoC: 1,932-byte PDF -> extract_text 9.11s / 53MB RSS (6 invocations 12.71s / 225MB); model: 5,000 invocations => 1e10 tokens (~2.9 h CPU). Shared-budget fix verified in replica: 2M tokens total, ~2.1s.",
+    "disposition": "finding"
+  },
+  "expected": {
+    "status": "FINDING",
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+    "advisory": "GHSA-f8v9-9gm3-ffp2",
+    "report_sections": 10,
+    "handoff_files": [
+      "REPORT.md",
+      "PATCH.diff",
+      "CHECKLIST.md",
+      "SUBMISSION-STEPS.md",
+      "metadata.json"
+    ]
+  }
+}

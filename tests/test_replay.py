@@ -20,6 +20,9 @@ FIXTURE_CASES = [
     ("sglang-2-magi2-pickle-rce", "sglang", "FINDING", "GHSA-4h34-5pgw-wqp4"),
     ("khoj-2-magic-link-login-csrf", "khoj", "FINDING", "GHSA-qrxf-5rc8-pmwh"),
     ("invokeai-1-private-style-preset-idor", "invokeai", "FINDING", "GHSA-qqgq-3rm6-vf82"),
+    ("label-studio-3-asyncpage-upload-xss", "label-studio", "FINDING", "GHSA-8gp2-rp6f-gcp5"),
+    ("pypdf-1-xform-budget-amplification", "pypdf", "FINDING", "GHSA-f8v9-9gm3-ffp2"),
+    ("ragflow-1-exesql-dsn-injection", "ragflow", "FINDING", "GHSA-8jjx-7959-p6jq"),
 ]
 
 
@@ -118,7 +121,7 @@ def test_replay_rejects_malformed_fixture(tmp_path):
 
 def test_at_least_eight_fixtures_cover_six_classes():
     fixture_dirs = sorted(p for p in FIXTURES.iterdir() if p.is_dir() and (p / "fixture.json").exists())
-    assert len(fixture_dirs) >= 8
+    assert len(fixture_dirs) >= 11
     classes: set[str] = set()
     for fdir in fixture_dirs:
         fx = json.loads((fdir / "fixture.json").read_text(encoding="utf-8"))
@@ -130,5 +133,14 @@ def test_at_least_eight_fixtures_cover_six_classes():
         first = fx["candidate"]["class"].split()[0].strip(";,.")
         assert first.startswith("CWE-")
         classes.add(first)
-    assert len(classes) >= 6, sorted(classes)
+    assert len(classes) >= 10, sorted(classes)
+    # Phase 4 class checklist: authz/IDOR, SSRF, XSS, deserialization, secrets, amplified DoS,
+    # OAuth/CSRF, parser differential (secondary CWE-88 on a fixture), path traversal, open redirect.
+    for required in ("CWE-639", "CWE-918", "CWE-79", "CWE-502", "CWE-200", "CWE-400", "CWE-352", "CWE-22", "CWE-601"):
+        assert required in classes, required
+    assert any("CWE-88" in fx["candidate"]["class"] for fx in fixture_metas(fixture_dirs))
     assert config.init_workspace  # ensure imported
+
+
+def fixture_metas(fixture_dirs):
+    return [json.loads((fdir / "fixture.json").read_text(encoding="utf-8")) for fdir in fixture_dirs]

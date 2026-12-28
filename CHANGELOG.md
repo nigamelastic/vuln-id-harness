@@ -6,6 +6,37 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-28
+
+### Added
+
+- **Three more replay fixtures** (11 total, 10 primary CWE classes + parser-differential):
+  `label-studio-3-asyncpage-upload-xss` (CWE-79 stored XSS — incomplete sandbox-fix bypass),
+  `pypdf-1-xform-budget-amplification` (CWE-400/407 amplified DoS; deterministic
+  budget-arithmetic replica with no real allocation/CPU burn), and
+  `ragflow-1-exesql-dsn-injection` (CWE-918/88 parser-differential DSN injection across
+  MySQL/PostgreSQL/MSSQL; local parsing replica, no sockets). The Phase 4 class checklist
+  (authz/IDOR, SSRF, XSS, deserialization, secrets, DoS amplification, OAuth/CSRF, parser
+  differential, path traversal, open redirect, recent-fix bypass) is now covered.
+- **Methodology excerpts in agent briefs**: every role brief now embeds the authoritative
+  methodology excerpts for its role (sweep: bypass mining + four gates + counterevidence;
+  verifier: PoC verification loop + fix-verification + confidence calibration; chain
+  analyst: chaining rules; report writer: handoff/honesty rules) plus the common golden
+  rules and impact-only bar. `include_methodology=False` opts out.
+- **Finding-scoped role briefs**: `vidh brief render <target> --role ... --finding <id>`
+  includes the candidate finding file quarantined in an untrusted-data envelope plus
+  lab/verify/gate paths, writing `briefs/<role>-<id>.md`.
+- **`vidh doctor`**: read-only environment/workspace health check — Python version, git,
+  gh (warnings when optional tooling is missing), `VIDH_AGENT_CMD`, safety grep-gate,
+  workspace initialization + writability, ledger `quick_check` + required tables,
+  pattern-library validation, target count, and finding-file parseability. Exits non-zero
+  on failures; `--json` for tooling.
+
+### Changed
+
+- Sweep briefs written by `vidh audit start` now include the sweep methodology excerpts.
+- Version bumped to 0.3.0; README/fixtures docs updated for 11 fixtures and `doctor`.
+
 ## [0.2.0] — 2026-12-28
 
 ### Added

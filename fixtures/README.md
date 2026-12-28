@@ -14,8 +14,14 @@ copy of a filed report (no live secrets, no third-party targets) and runs end-to
 | `sglang-2-magi2-pickle-rce/` | CWE-502 deserialization RCE (harmless marker payload) | sglang-2 / GHSA-4h34-5pgw-wqp4 |
 | `khoj-2-magic-link-login-csrf/` | CWE-352 login CSRF / session swap | khoj-2 / GHSA-qrxf-5rc8-pmwh |
 | `invokeai-1-private-style-preset-idor/` | CWE-639/863 cross-user IDOR | invokeai-1 / GHSA-qqgq-3rm6-vf82 |
+| `label-studio-3-asyncpage-upload-xss/` | CWE-79 stored XSS — incomplete sandbox fix bypass | label-studio-3 / GHSA-8gp2-rp6f-gcp5 |
+| `pypdf-1-xform-budget-amplification/` | CWE-400/407 amplified DoS (budget multiplication; arithmetic replica, no real burn) | pypdf-1 / GHSA-f8v9-9gm3-ffp2 |
+| `ragflow-1-exesql-dsn-injection/` | CWE-918/88 parser-differential / DSN injection SSRF (no sockets) | ragflow-1 / GHSA-8jjx-7959-p6jq |
 
-8 fixtures covering 8 primary CWE classes (acceptance target: ≥8 fixtures, ≥6 classes).
+11 fixtures covering 10 primary CWE classes plus a parser-differential (CWE-88) case; the
+Phase 4 class checklist (authz/IDOR, SSRF, XSS, deserialization, secrets, DoS amplification,
+OAuth/CSRF, parser differential, path traversal, open redirect, recent-fix bypass) is met
+with room above the ≥8-fixture / ≥6-class acceptance target.
 
 ## What `vidh replay` does
 

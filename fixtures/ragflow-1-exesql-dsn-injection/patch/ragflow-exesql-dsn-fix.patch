@@ -1,0 +1,173 @@
+diff --git a/internal/agent/tool/exesql.go b/internal/agent/tool/exesql.go
+index fddd9fd1..587843e3 100644
+--- a/internal/agent/tool/exesql.go
++++ b/internal/agent/tool/exesql.go
+@@ -44,6 +44,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"net"
++	"net/url"
+ 	"regexp"
+ 	"sort"
+ 	"strconv"
+@@ -582,6 +583,24 @@ func exesqlMarshalResult(r *exesqlResult) (string, error) {
+ 	return string(b), nil
+ }
+ 
++// validateMySQLDSNFields rejects characters that go-sql-driver/mysql's
++// ParseDSN treats as structure (`:` separates user/password, `@` introduces the
++// network part, `/` ends the network part, `?` starts parameters). The driver
++// has no escaping for these fields, so any such character can move tcp(host)
++// to another address or turn the database into DSN parameters.
++func validateMySQLDSNFields(username, password, database string) error {
++	if strings.ContainsAny(username, ":@/?") {
++		return fmt.Errorf("ExeSQL: MySQL username contains a DSN delimiter (one of : @ / ?)")
++	}
++	if strings.ContainsAny(password, "@/") {
++		return fmt.Errorf("ExeSQL: MySQL password contains a DSN delimiter (one of @ /)")
++	}
++	if strings.ContainsAny(database, "@/") {
++		return fmt.Errorf("ExeSQL: MySQL database contains a DSN delimiter (one of @ /)")
++	}
++	return nil
++}
++
+ // exesqlDriverAndDSN maps a (db_type, conn) tuple to the registered
+ // driver name and DSN. OceanBase reuses the MySQL driver with a
+ // utf8mb4 charset — same trick the Python tool pulls in
+@@ -602,42 +621,40 @@ func exesqlMarshalResult(r *exesqlResult) (string, error) {
+ func exesqlDriverAndDSN(c exesqlConnParams) (driver, dsn string, err error) {
+ 	mysqlHostPort := net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
+ 	switch strings.ToLower(c.DBType) {
+-	case "mysql", "mariadb":
+-		return "mysql", fmt.Sprintf(
+-			"%s:%s@tcp(%s)/%s?parseTime=true&charset=utf8mb4",
+-			c.Username, c.Password, mysqlHostPort, c.Database,
+-		), nil
+-	case "oceanbase":
+-		// OceanBase MySQL-compat mode: same driver, MySQL wire protocol.
++	case "mysql", "mariadb", "oceanbase":
++		// go-sql-driver/mysql's DSN grammar has no escaping for these fields:
++		// '@', '/', '?' and ':' are structural characters parsed before the
++		// host. A value containing them can rewrite tcp(host:port) to another
++		// destination, bypassing ValidateDBHost. Refuse the delimiters rather
++		// than emitting a DSN whose net address is not c.Host.
++		if err := validateMySQLDSNFields(c.Username, c.Password, c.Database); err != nil {
++			return "", "", err
++		}
+ 		return "mysql", fmt.Sprintf(
+ 			"%s:%s@tcp(%s)/%s?parseTime=true&charset=utf8mb4",
+ 			c.Username, c.Password, mysqlHostPort, c.Database,
+ 		), nil
+ 	case "postgres", "postgresql":
+-		// lib/pq: keyword DSN — host and port are separate fields.
+-		// For IPv6, lib/pq accepts `host=[2001:db8::1]` (the bracketed
+-		// form is the documented IPv6 representation).
+-		pgHost := c.Host
+-		if strings.Contains(pgHost, ":") {
+-			pgHost = "[" + pgHost + "]"
++		// lib/pq accepts URL DSNs; url.URL percent-encodes the userinfo, path
++		// and query so a value cannot introduce another host=/port= keyword.
++		u := url.URL{
++			Scheme:   "postgres",
++			User:     url.UserPassword(c.Username, c.Password),
++			Host:     mysqlHostPort,
++			Path:     "/" + c.Database,
++			RawQuery: url.Values{"sslmode": {"disable"}}.Encode(),
+ 		}
+-		return "postgres", fmt.Sprintf(
+-			"host=%s port=%d user=%s password=%s dbname=%s sslmode=disable",
+-			pgHost, c.Port, c.Username, c.Password, c.Database,
+-		), nil
++		return "postgres", u.String(), nil
+ 	case "mssql", "sqlserver":
+-		// denisenkom/go-mssqldb: ADO-style DSN — server and port are
+-		// separate fields. For IPv6, the ADO form requires the
+-		// bracketed host. We use the bracketed form whenever the host
+-		// contains a colon (the unambiguous IPv6 marker).
+-		msHost := c.Host
+-		if strings.Contains(msHost, ":") {
+-			msHost = "[" + msHost + "]"
++		// go-mssqldb accepts URL DSNs; the database travels as an escaped
++		// query parameter instead of a ';'-separated ADO keyword pair.
++		u := url.URL{
++			Scheme:   "sqlserver",
++			User:     url.UserPassword(c.Username, c.Password),
++			Host:     mysqlHostPort,
++			RawQuery: url.Values{"database": {c.Database}}.Encode(),
+ 		}
+-		return "sqlserver", fmt.Sprintf(
+-			"server=%s;port=%d;user id=%s;password=%s;database=%s",
+-			msHost, c.Port, c.Username, c.Password, c.Database,
+-		), nil
++		return "sqlserver", u.String(), nil
+ 	case "trino":
+ 		return "trino", trinoDSN(c), nil
+ 	case "ibm db2":
+diff --git a/internal/agent/tool/exesql_test.go b/internal/agent/tool/exesql_test.go
+index 6438340a..02a5544a 100644
+--- a/internal/agent/tool/exesql_test.go
++++ b/internal/agent/tool/exesql_test.go
+@@ -590,8 +590,8 @@ func TestExeSQL_DSN_MySQL(t *testing.T) {
+ 		// are DISTINCT fields. Combining them in a single key is
+ 		// rejected by the driver; the test pins the corrected
+ 		// shape (PR review round 6, Major #4).
+-		{"postgres", "postgres", `host=h port=5432 user=u password=p dbname=d sslmode=disable`},
+-		{"mssql", "sqlserver", `server=h;port=1433;user id=u;password=p;database=d`},
++		{"postgres", "postgres", `postgres://u:p@h:5432/d?sslmode=disable`},
++		{"mssql", "sqlserver", `sqlserver://u:p@h:1433?database=d`},
+ 	}
+ 	for _, c := range cases {
+ 		t.Run(c.dbType, func(t *testing.T) {
+@@ -646,10 +646,10 @@ func TestExeSQL_DSN_IPv6(t *testing.T) {
+ 	}{
+ 		{"mysql", `u:p@tcp([2606:4700:4700::1111]:3306)/d?parseTime=true&charset=utf8mb4`},
+ 		{"oceanbase", `u:p@tcp([2606:4700:4700::1111]:3306)/d?parseTime=true&charset=utf8mb4`},
+-		// Postgres: `host=[ipv6]` (bracketed) `port=` separate.
+-		{"postgres", `host=[2606:4700:4700::1111] port=3306 user=u password=p dbname=d sslmode=disable`},
+-		// MSSQL: `server=[ipv6]` (bracketed) `port=` separate.
+-		{"mssql", `server=[2606:4700:4700::1111];port=3306;user id=u;password=p;database=d`},
++		// Postgres: URL DSN with the bracketed IPv6 host.
++		{"postgres", `postgres://u:p@[2606:4700:4700::1111]:3306/d?sslmode=disable`},
++		// MSSQL: URL DSN with the bracketed IPv6 host.
++		{"mssql", `sqlserver://u:p@[2606:4700:4700::1111]:3306?database=d`},
+ 	}
+ 	for _, c := range cases {
+ 		t.Run(c.dbType, func(t *testing.T) {
+diff --git a/internal/service/agent_dbcheck.go b/internal/service/agent_dbcheck.go
+index 89b4757d..2d9e9726 100644
+--- a/internal/service/agent_dbcheck.go
++++ b/internal/service/agent_dbcheck.go
+@@ -234,16 +234,23 @@ func (s *AgentService) TestDBConnection(ctx context.Context, req *TestDBConnecti
+ 	switch req.DBType {
+ 	case "mysql", "mariadb", "oceanbase":
+ 		port := dbConnectionPort(req.Port)
+-		config := mysql.Config{
+-			User:                 req.Username,
+-			Passwd:               req.Password,
+-			Net:                  "tcp",
+-			Addr:                 net.JoinHostPort(safeHost, port),
+-			DBName:               req.Database,
+-			Timeout:              dbProbeTimeout,
+-			AllowNativePasswords: true,
++		cfg := mysql.NewConfig()
++		cfg.User = req.Username
++		cfg.Passwd = req.Password
++		cfg.Net = "tcp"
++		cfg.Addr = net.JoinHostPort(safeHost, port)
++		cfg.DBName = req.Database
++		cfg.Timeout = dbProbeTimeout
++		cfg.AllowNativePasswords = true
++		// NewConnector consumes the struct directly. FormatDSN() concatenates
++		// User/Database unescaped, so a '/' '@' or '?' in either field could
++		// rewrite the parsed address even though safeHost was validated.
++		connector, cerr := mysql.NewConnector(cfg)
++		if cerr != nil {
++			return common.CodeExceptionError, cerr
+ 		}
+-		db, err = sql.Open("mysql", config.FormatDSN())
++		db = sql.OpenDB(connector)
++		err = nil
+ 	case "postgres", "postgresql":
+ 		dsn := url.URL{
+ 			Scheme: "postgres",

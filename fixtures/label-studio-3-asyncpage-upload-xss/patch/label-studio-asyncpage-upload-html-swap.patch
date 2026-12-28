@@ -1,0 +1,96 @@
+diff --git a/web/apps/labelstudio/src/app/AsyncPage/AsyncPage.jsx b/web/apps/labelstudio/src/app/AsyncPage/AsyncPage.jsx
+index fc54d20..3862905 100644
+--- a/web/apps/labelstudio/src/app/AsyncPage/AsyncPage.jsx
++++ b/web/apps/labelstudio/src/app/AsyncPage/AsyncPage.jsx
+@@ -35,6 +35,14 @@ const isHTMLResponse = (response) => {
+   return !contentType || contentType.includes("text/html");
+ };
+ 
++// A sandboxed file response is intentionally isolated from the app origin; navigating to it
++// keeps that isolation, while swapping its HTML into this document would discard it.
++const isSandboxedResponse = (response) => {
++  const csp = response.headers.get("content-security-policy") ?? "";
++
++  return /(?:^|[,;])\s*sandbox(?:\s|$|[,;])/i.test(csp);
++};
++
+ const navigateTo = (url) => {
+   window.location.assign(url);
+ };
+@@ -70,7 +78,7 @@ const loadAsyncPage = async (url, onError) => {
+       return null;
+     }
+ 
+-    if (!isHTMLResponse(response)) {
++    if (!isHTMLResponse(response) || isSandboxedResponse(response)) {
+       navigateTo(url);
+       return null;
+     }
+@@ -191,6 +199,8 @@ const swapPageParts = async (newPage, onReady) => {
+ 
+ // Links that resolve a task's file from cloud storage, the same paths the service worker handles
+ const STORAGE_PATHS = /\/presign\/|\/resolve\//;
++// Server file endpoints can return user-uploaded HTML; they are never client-side app routes.
++const FILE_ENDPOINT_PATHS = /^\/(?:data|storage-data)(?:\/|$)/;
+ 
+ const isVisitable = (target) => {
+   if (!target) return false;
+@@ -199,6 +209,8 @@ const isVisitable = (target) => {
+   if (target.origin !== location.origin) return false;
+   // Storage links redirect to the stored file, which the browser opens on its own
+   if (STORAGE_PATHS.test(target.pathname)) return false;
++  // Uploaded files must load as documents so their CSP sandbox still applies
++  if (FILE_ENDPOINT_PATHS.test(target.pathname)) return false;
+ 
+   return true;
+ };
+diff --git a/web/apps/labelstudio/src/app/AsyncPage/AsyncPage.test.jsx b/web/apps/labelstudio/src/app/AsyncPage/AsyncPage.test.jsx
+index c8fbe5d..fbed437 100644
+--- a/web/apps/labelstudio/src/app/AsyncPage/AsyncPage.test.jsx
++++ b/web/apps/labelstudio/src/app/AsyncPage/AsyncPage.test.jsx
+@@ -190,6 +190,45 @@ describe("AsyncPage page swaps", () => {
+     expect(history.location.pathname).toBe("/");
+   });
+ 
++  it("opens uploaded-file links as a normal navigation without fetching them", async () => {
++    fetchSpy = spyOn(globalThis, "fetch");
++    renderPage("/data/upload/1/evil.html");
++
++    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
++    screen.getByTestId("link").dispatchEvent(click);
++
++    expect(fetchSpy).not.toHaveBeenCalled();
++    expect(click.defaultPrevented).toBe(false);
++  });
++
++  it("does not insert a same-origin page whose response is sandboxed", async () => {
++    const uploadedPage =
++      "<html><head><script>window.__asyncPageInjected = true;</script></head>" +
++      '<body><div id="dynamic-content">uploaded html</div></body></html>';
++    fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async () => {
++      const response = new Response(uploadedPage, {
++        status: 200,
++        headers: {
++          "content-type": "text/html",
++          "content-security-policy": "sandbox",
++        },
++      });
++      Object.defineProperty(response, "type", { value: "basic" });
++      Object.defineProperty(response, "url", { value: `${location.origin}/data/upload/1/evil.html` });
++      return response;
++    });
++    renderPage("/encoded-file-link");
++
++    fireEvent.click(screen.getByTestId("link"));
++    await waitFor(() => expect(assignSpy).toHaveBeenCalledTimes(1));
++
++    expect(assignSpy.mock.calls[0][0]).toBe(`${location.origin}/encoded-file-link`);
++    expect(document.body.textContent).not.toContain("uploaded html");
++    expect(document.head.innerHTML).not.toContain("__asyncPageInjected");
++    expect(window.__asyncPageInjected).toBeUndefined();
++    expect(history.location.pathname).toBe("/");
++  });
++
+   it("still swaps in a page from this app", async () => {
+     const appPage =
+       '<html><head><title>Settings</title></head><body><div id="dynamic-content">app settings page</div></body></html>';

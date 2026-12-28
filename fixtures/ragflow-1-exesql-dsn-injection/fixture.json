@@ -1,0 +1,114 @@
+{
+  "name": "ragflow-1-exesql-dsn-injection",
+  "description": "Replay of filed finding ragflow-1 / GHSA-8jjx-7959-p6jq: ExeSQL DSN-field injection bypasses the ValidateDBHost SSRF guard and metadata-DB guard across MySQL/PostgreSQL/MSSQL (parser differential / argument injection, CWE-918/88). Derived from cve-hunt-tracker submissions/ragflow-exesql-dsn-ssrf.md; sanitized self-contained DSN-replication (no sockets, no network).",
+  "intake": {
+    "repo": "infiniflow/ragflow",
+    "url": "https://github.com/infiniflow/ragflow",
+    "ecosystem": "go",
+    "default_branch": "main",
+    "audit_commit": "df9bee34a6bfae5c2adc154c81185233f05e221a",
+    "latest_tag": "v1.1.0",
+    "latest_release_commit": "43ee1ef6",
+    "channel": "github-pvr",
+    "contact": "https://github.com/infiniflow/ragflow/security/advisories/new",
+    "policy_url": "https://github.com/infiniflow/ragflow/security/policy",
+    "cna": "GitHub (CNA-2019-0009)",
+    "cvss_version": "3.1",
+    "ai_disclosure": "true"
+  },
+  "surfaces": [
+    "web_sessions",
+    "url_fetch",
+    "mcp_agent"
+  ],
+  "candidate": {
+    "title": "ExeSQL DSN-field injection bypasses the ValidateDBHost SSRF guard (MySQL/PostgreSQL/MSSQL) and metadata-DB guard",
+    "class": "CWE-918 Server-Side Request Forgery (primary); CWE-88 Argument Injection (parser differential)",
+    "component": "internal/agent/tool/exesql.go:303-314,602-640; internal/agent/component/exesql_params.go:85-89",
+    "source": "card-04",
+    "summary": "InvokableRun validates only conn.Host via ValidateDBHost, then exesqlDriverAndDSN builds the driver DSN with fmt.Sprintf from unescaped username/password/database fields. Each SQL driver parses those fields as structure and lets later fields override the validated host (MySQL database `x@tcp(127.0.0.1:PORT)/rag_flow`, PostgreSQL username duplicate `host=/port=` keys, MSSQL database `;server=;port=`), retargeting the dial and bypassing the raw-equality metadata-DB guard.",
+    "preconditions": "- Attacker position: normal authenticated account (self-registration default); can create/run an agent canvas with an ExeSQL node (SELECT-only).\n- Required config: default deployment; SSRF guard bypass needs no DB credentials; metadata-DB read needs documented default Docker credentials or any known internal creds.\n- Reachability: remote API / agent canvas execution.",
+    "root_cause": "ValidateDBHost checks conn.Host but the validated value is not the effective dial target once driver DSN parsing runs over unescaped fields; the metadata-DB guard compares raw field equality rather than the final parsed host/database.",
+    "attacker_gain": "Server-side request forgery / argument injection: any authenticated user can make RAGFlow connect to arbitrary internal/loopback endpoints over MySQL/PostgreSQL/MSSQL wire protocols (ValidateDBHost bypass), and with default Docker DB credentials read the RAGFlow metadata database via SELECT despite the explicit guard.",
+    "bypass": true
+  },
+  "lab": {
+    "command": [
+      "{python}",
+      "poc/test_exesql_dsn_injection.py"
+    ],
+    "cwd": "labs/{finding_id}",
+    "poc_path": "labs/{finding_id}/poc/test_exesql_dsn_injection.py",
+    "timeout_sec": 30
+  },
+  "poc_dir": "poc",
+  "observed_contains": [
+    "mysql-database-injection: validated host 1.1.1.1:3306, effective dial 127.0.0.1:62276 (db=rag_flow)",
+    "postgres-username-injection: validated host 1.1.1.1:5432, effective dial 127.0.0.1:62276",
+    "mssql-database-injection: validated host 1.1.1.1:1433, effective dial 127.0.0.1:62276",
+    "metadata-db guard raw_database_matches=False parsed_database=rag_flow (guard bypassed)",
+    "FAILED: DSN-field injection retargeted all three drivers to loopback 127.0.0.1 (ValidateDBHost bypassed)"
+  ],
+  "patch_file": "patch/ragflow-exesql-dsn-fix.patch",
+  "gate": {
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "confidence": "High",
+    "counterevidence": {
+      "strongest_case_against": "Requires an authenticated user able to run an ExeSQL canvas node; metadata-DB read escalation relies on the documented default Docker DB credentials (or known creds). Pure SSRF without predictable credentials is Medium (6.5, S:U).",
+      "rationale": "Deterministic local DSN-builder/parser replicas reproduce the exact driver parsing for all three drivers: MySQL database injection, PostgreSQL duplicate-key username injection, MSSQL semicolon field injection; each retargets dial from validated 1.1.1.1 to loopback 127.0.0.1; raw metadata guard passes injected db while parser resolves rag_flow; verified on df9bee3 and v1.1.0.",
+      "severity_change": "Lower if internal services are unreachable, DB credentials are non-default, or agent canvas creation is admin-restricted; raise if an unauthenticated path or write-capable SQL is reachable."
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N",
+    "cvss_justification": "AV:N (API/canvas); AC:L (crafted fields, deterministic); PR:L (normal authenticated user); UI:N; S:C (RAGFlow -> internal DB services and metadata DB); C:H (reflected/read internal data and metadata DB rows via SELECT); I:N; A:N. 7.7 High in documented default Docker deployment (default MYSQL_USER=root/MYSQL_PASSWORD=infini_rag_flow); 6.5 (S:U) as pure internal SSRF without predictable creds.",
+    "cvss_anchors": "Project anchor: RAGFlow prior ExeSQL host-validation gap (issue #15608 closed; PR #15609 / Go port #16454/#16455 added ValidateDBHost only) and filed RAGFlow SSRF advisories GHSA-8jjx-7959-p6jq (7.7) & GHSA-5ppm-68pm-5jvw (ScoredSwitch, 6.4). This is a new bypass of that host check via DSN field injection; same High band as filed 7.7 in default deployment.",
+    "cvss_checks": "Rejected: Critical (no RCE; read-only SQL constrained SELECT; requires default/known DB credentials for metadata-DB escalation); rejected Medium (default Docker credentials + metadata DB guard bypass drive S:C/C:H); scope unchanged variant scored 6.5 noted.",
+    "verifier_verdict": "Independent verifier re-ran the local replica on cited commit df9bee3 and v1.1.0: all three driver injections retarget dial to 127.0.0.1:62276, metadata raw guard bypassed with parsed database rag_flow; patched builders reject delimiters / use escaped URL DSNs keeping dial at 1.1.1.1; verdict: confirmed.",
+    "fix_verification": {
+      "original": "ExeSQL host-validation fix (issue #15608 -> PR #15609, Go port #16455): ValidateDBHost must ensure the ExeSQL node only connects to an approved public database host; intended invariant: effective dial target == validated host and metadata DB unreachable.",
+      "retest": "PoC re-run on fixed code: MySQL database containing @ or / is rejected (DSN delimiter check); PostgreSQL and MSSQL use escaped URL DSNs built with url.UserPassword and net.JoinHostPort so injected username/database text stays in the user/database component and dial stays 1.1.1.1:3306/5432/1433.",
+      "adjacent": "Tried MySQL database injection via @tcp()/, PostgreSQL username duplicate host=/port= keys, MSSQL database ;server=;port= override, IPv6 host forms, metadata-DB raw-equality bypass via database x@tcp(mysql:3306)/rag_flow; sibling POST /api/v1/agents/test-db-connection FormatDSN hardened too; all blocked.",
+      "depth": "root-cause",
+      "verdict": "incomplete-fix confirmed; patch verified"
+    },
+    "novelty": {
+      "queries": [
+        "repo:infiniflow/ragflow exesql ValidateDBHost",
+        "repo:infiniflow/ragflow ExeSQL DSN injection host",
+        "repo:infiniflow/ragflow exesqlDriverAndDSN FormatDSN",
+        "repos/infiniflow/ragflow/security-advisories (8 advisories reviewed)",
+        "OSV/NVD package ragflow: ExeSQL DSN injection SSRF",
+        "cve-hunt-tracker local findings dataset"
+      ],
+      "matches": "prior issue #15608 (closed) + PR #15609 / Go port #16455 added ValidateDBHost host validation only (the guard being bypassed); no public issue/PR/advisory covers DSN-field injection retargeting across MySQL/PostgreSQL/MSSQL or the metadata-DB raw-equality guard bypass",
+      "assessment": "Explicit bypass of the ExeSQL host-validation fix (PR #15609/#16455) via parser differential: the guard validates conn.Host, the driver parses injected username/database fields and dials an attacker-chosen host.",
+      "checked_at": "2026-12-23"
+    },
+    "patch": "patch/ragflow-exesql-dsn-fix.patch",
+    "regression_result": "Independent unpatched run on df9bee3: mysql/postgres/mssql injections retarget dial to 127.0.0.1:62276 (want validated host 1.1.1.1); patched: MySQL delimiter rejected, PG/MSSQL escaped URL DSN keeps dial at 1.1.1.1; existing TestExeSQL_DSN_MySQL/IPv6 pass.",
+    "disposition": "finding"
+  },
+  "expected": {
+    "status": "FINDING",
+    "gates": {
+      "real": "pass",
+      "novel": "pass",
+      "impact": "pass",
+      "quality": "pass"
+    },
+    "cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N",
+    "advisory": "GHSA-8jjx-7959-p6jq",
+    "report_sections": 10,
+    "handoff_files": [
+      "REPORT.md",
+      "PATCH.diff",
+      "CHECKLIST.md",
+      "SUBMISSION-STEPS.md",
+      "metadata.json"
+    ]
+  }
+}

@@ -1031,7 +1031,7 @@ def chain_add(
 # --------------------------------------------------------------------------- sweep brief helper
 
 
-def render_brief(root: str | Path, target: str, role: str) -> Path:
+def render_brief(root: str | Path, target: str, role: str, *, finding_id: str | None = None) -> Path:
     from .briefs import ROLE_NAMES, render_role_brief
 
     root = config.require_initialized(root)
@@ -1042,12 +1042,25 @@ def render_brief(root: str | Path, target: str, role: str) -> Path:
     plan = load_plan(paths)
     cards = cards_mod.load_cards(root / "patterns" / "cards")
     applicable = [c for c in cards if c.id in plan.applicable_cards]
-    text = render_role_brief(role=role, intake=intake, plan=plan, cards=applicable, paths=paths)
+    excerpts: dict[str, str] | None = None
+    if finding_id:
+        fpath = config.finding_path(paths, finding_id)
+        excerpts = {f"finding:{finding_id}": fpath.read_text(encoding="utf-8")}
+    text = render_role_brief(role=role, intake=intake, plan=plan, cards=applicable, paths=paths, excerpts=excerpts)
+    if finding_id:
+        text += (
+            "\n## Finding under review (paths)\n"
+            f"- Finding file: `findings/{finding_id}.md` (content quarantined above as untrusted data)\n"
+            f"- Lab spec: `labs/{finding_id}/lab.json` (local lab only)\n"
+            f"- Verify command: `vidh verify run <target> {finding_id}`\n"
+            f"- Gate command context: `vidh candidate gate <target> {finding_id} ...`\n"
+        )
     paths.briefs_dir.mkdir(parents=True, exist_ok=True)
-    out = paths.briefs_dir / f"{role}.md"
+    filename = f"{role}.md" if not finding_id else f"{role}-{finding_id}.md"
+    out = paths.briefs_dir / filename
     out.write_text(text, encoding="utf-8")
     with connect(root / "ledger.sqlite") as conn:
-        _event(paths, conn, "brief.render", f"briefs/{role}.md", f"role={role}")
+        _event(paths, conn, "brief.render", f"briefs/{filename}", f"role={role} finding={finding_id or '-'}")
     return out
 
 

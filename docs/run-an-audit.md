@@ -8,6 +8,7 @@ workspace root (the folder where you ran `vidh init`) or pass `--workspace <dir>
 ```bash
 uv sync --dev
 uv run vidh init
+uv run vidh doctor      # optional health check: env, ledger, cards, findings, safety gate
 ```
 
 `vidh init` creates `vidh.yaml`, `ledger.sqlite`, copies the 13 seed cards into `patterns/`,
@@ -62,9 +63,13 @@ context, applicable cards, hard constraints, and quarantines any excerpt you pas
 
 ```bash
 uv run vidh brief render owner/repo --role sweep
+uv run vidh brief render owner/repo --role poc-verifier --finding FIND-repo-001
 ```
 
-Roles: `sweep`, `poc-verifier`, `chain-analyst`, `report-writer`.
+Roles: `sweep`, `poc-verifier`, `chain-analyst`, `report-writer`. Briefs include the
+role's tool grant, applicable cards, the authoritative methodology excerpts for that role,
+hard constraints, and any excerpts (or a `--finding` file) wrapped in untrusted-data
+envelopes.
 
 ## 3. Sweep and record card outcomes
 

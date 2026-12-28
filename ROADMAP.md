@@ -99,13 +99,14 @@ Acceptance criteria:
 
 ## Phase 3 — Agent orchestration & fresh-context roles
 
-**Status:** ◐ Implemented in v0.2.0 as a safe, operator-driven runtime: role briefs with
-untrusted-input quarantine, `AgentBackend` + `SubprocessBackend` (host agent CLI on stdin),
-fresh context per spawned process, `AgentBudget` (max turns, wall-clock kill, stale-run
-marking), ledger `agent_runs` + artifacts, least-privilege tool allowlists (`report-writer`
-has no shell/network), prompt-injection canary tests, and `vidh agent run/runs/grants`.
-Running a full sweep/verify loop still requires the operator to connect a capable host
-agent CLI (`--backend-cmd` / `$VIDH_AGENT_CMD`); no bundled LLM.
+**Status:** ◐ Implemented in v0.2.0–v0.3.0 as a safe, operator-driven runtime: role briefs
+with untrusted-input quarantine and per-role methodology excerpts, `AgentBackend` +
+`SubprocessBackend` (host agent CLI on stdin), fresh context per spawned process,
+`AgentBudget` (max turns, wall-clock kill, stale-run marking), ledger `agent_runs` +
+artifacts, least-privilege tool allowlists (`report-writer` has no shell/network),
+prompt-injection canary tests, finding-scoped verifier briefs, and
+`vidh agent run/runs/grants`. Running a full sweep/verify loop still requires the operator
+to connect a capable host agent CLI (`--backend-cmd` / `$VIDH_AGENT_CMD`); no bundled LLM.
 
 **Goal:** automate the judgmental steps with role-scoped agents, Decepticon-style, without
 losing determinism or safety.
@@ -131,11 +132,13 @@ Acceptance criteria:
 
 ## Phase 4 — Scale, polish, and operator workflow
 
-**Status:** ◐ Implemented in v0.2.0: multi-target audit queue with atomic claim/lock and
-isolated workspaces (`vidh audit enqueue|next|queue`), read-only `ledger sync --online`,
-`export findings`, 8 replay fixtures covering 8 CWE classes, lab helpers (`vidh lab init`
-with localhost-only compose starter + two synthetic identities + PoC scaffold), metadata
-canary in the lab runner, and operator docs in `docs/`.
+**Status:** ◐ Implemented in v0.2.0–v0.3.0: multi-target audit queue with atomic
+claim/lock and isolated workspaces (`vidh audit enqueue|next|queue`), read-only
+`ledger sync --online`, `export findings`, 11 replay fixtures covering 10 primary CWE
+classes plus a parser-differential case (full Phase 4 class checklist), lab helpers
+(`vidh lab init` with localhost-only compose starter + two synthetic identities + PoC
+scaffold), metadata canary in the lab runner, `vidh doctor` workspace health checks, and
+operator docs in `docs/`.
 
 **Goal:** make it usable across many targets with low operator friction.
 
