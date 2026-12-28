@@ -489,6 +489,7 @@ def candidate_new(
     audit_commit: str | None = None,
     latest_release_checked: str | None = None,
     bypass: bool = False,
+    attacker_gain: str | None = None,
 ) -> FindingDoc:
     root = config.require_initialized(root)
     paths = _paths(root, target)
@@ -518,6 +519,7 @@ def candidate_new(
         source=source,
         gates=Gates(),
         bypass=bypass,
+        attacker_gain=attacker_gain.strip() if attacker_gain and not is_placeholder(attacker_gain) else None,
         created_at=ts,
         updated_at=ts,
     )
@@ -1174,6 +1176,7 @@ def run_agent_task(
     task_ref: str = "",
     excerpts: dict[str, str] | None = None,
     context: str = "",
+    finding_id: str | None = None,
 ) -> dict:
     """Run one role-scoped agent task with fresh context, budgets, run ledger, and artifacts."""
     from .agents import ROLE_GRANTS, ROLE_NAMES, AgentBudget, assert_tool_allowed
@@ -1190,6 +1193,11 @@ def run_agent_task(
     cards = cards_mod.load_cards(root / "patterns" / "cards")
     applicable = [c for c in cards if c.id in plan.applicable_cards]
     task_ref = one_line(task_ref) or f"{role}:{now_iso()}"
+    all_excerpts: dict[str, str] = dict(excerpts or {})
+    if finding_id:
+        fpath = config.finding_path(paths, finding_id)
+        all_excerpts[f"finding:{finding_id}"] = fpath.read_text(encoding="utf-8")
+    excerpts = all_excerpts or None
 
     with connect(root / "ledger.sqlite") as conn:
         stale_marked = mark_stale_agent_runs(conn, paths.repo, older_than_sec=budget.stale_after_sec)
@@ -1202,6 +1210,14 @@ def run_agent_task(
             f"role={role} task_ref={task_ref} max_turns={budget.max_turns} max_wall_sec={budget.max_wall_sec}",
         )
     brief = render_role_brief(role=role, intake=intake, plan=plan, cards=applicable, paths=paths, excerpts=excerpts)
+    if finding_id:
+        brief += (
+            f"\n## Finding under review (paths)\n"
+            f"- Finding file: `findings/{finding_id}.md` (content quarantined above as untrusted data)\n"
+            f"- Lab spec: `labs/{finding_id}/lab.json` (local lab only)\n"
+            f"- Verify command: `vidh verify run <target> {finding_id}`\n"
+            f"- Gate command context: `vidh candidate gate <target> {finding_id} ...`\n"
+        )
     if context.strip():
         brief += f"\n## Additional operator context (trusted)\n{context.strip()}\n"
     brief_path = paths.briefs_dir / f"{role}-run-{run_id}.md"
@@ -1273,7 +1289,16 @@ def run_agent_task(
         encoding="utf-8",
     )
     with connect(root / "ledger.sqlite") as conn:
-        finish_agent_run(conn, run_id, status=status, exit_code=exit_code, detail=detail)
+        finish_agent_run(
+            conn,
+            run_id,
+            status=status,
+            exit_code=exit_code,
+            detail=detail,
+            brief_path=str(brief_path),
+            artifact_path=str(artifact_path),
+            stdout=stdout,
+        )
         _event(
             paths,
             conn,

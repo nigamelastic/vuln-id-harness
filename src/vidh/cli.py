@@ -11,7 +11,7 @@ from typing import NoReturn
 import typer
 from pydantic import ValidationError
 
-from . import __version__, config, doctor, dupcheck, labkit, ledgersync, replay, report, workflow
+from . import __version__, agent_ingest, config, doctor, dupcheck, labkit, ledgersync, replay, report, workflow
 from . import cards as cards_mod
 from .agents import ROLE_NAMES, AgentBudget, SubprocessBackend
 from .errors import VidhError
@@ -345,6 +345,7 @@ def candidate_new_cmd(
     summary: str = typer.Option("", "--summary"),
     preconditions: str = typer.Option("", "--preconditions"),
     root_cause: str = typer.Option("", "--root-cause"),
+    attacker_gain: str | None = typer.Option(None, "--attacker-gain"),
     bypass: bool = typer.Option(False, "--bypass", help="Candidate is a bypass of an existing fix."),
 ) -> None:
     """Create a FIND-*.md candidate (state LEAD) from the finding template."""
@@ -360,6 +361,7 @@ def candidate_new_cmd(
             preconditions=preconditions,
             root_cause=root_cause,
             bypass=bypass,
+            attacker_gain=attacker_gain,
         )
         typer.echo(doc.meta.id)
     except (VidhError, ValidationError, OSError) as exc:
@@ -748,6 +750,12 @@ def agent_run_cmd(
     max_turns: int = typer.Option(1, "--max-turns"),
     stale_after: int = typer.Option(3600, "--stale-after", help="Mark older running tasks stale (seconds)."),
     context: str = typer.Option("", "--context", help="Trusted extra operator context for the brief."),
+    finding: str | None = typer.Option(
+        None, "--finding", help="Include this candidate finding (quarantined) in the brief."
+    ),
+    ingest: bool = typer.Option(
+        False, "--ingest", help="Validate + apply the run's structured `json vidh-result` block."
+    ),
 ) -> None:
     """Run one role-scoped agent task with a fresh brief, budget caps, ledger record, and artifacts."""
     try:
@@ -765,7 +773,37 @@ def agent_run_cmd(
             budget=budget,
             task_ref=task_ref,
             context=context,
+            finding_id=finding,
         )
+        if ingest:
+            res["ingest"] = agent_ingest.ingest_agent_run(_root(ctx), target, res["run_id"])
+        typer.echo(json.dumps(res, indent=2))
+    except (VidhError, ValidationError, OSError, ValueError) as exc:
+        _die(exc)
+
+
+def _parse_run_id(raw: str) -> int:
+    text = raw.strip().lower()
+    if text.startswith("run-"):
+        text = text[4:]
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise VidhError(f"invalid run id {raw!r} (expected a number or run-<number>)") from exc
+    if value < 1:
+        raise VidhError(f"invalid run id {raw!r}")
+    return value
+
+
+@agent_app.command("ingest")
+def agent_ingest_cmd(
+    ctx: typer.Context,
+    target: str = typer.Argument(...),
+    run_id: str = typer.Argument(..., metavar="RUN_ID", help="Run id (e.g. 3 or run-3)."),
+) -> None:
+    """Validate + apply a completed run's structured `json vidh-result` block via audited workflow calls."""
+    try:
+        res = agent_ingest.ingest_agent_run(_root(ctx), target, _parse_run_id(run_id))
         typer.echo(json.dumps(res, indent=2))
     except (VidhError, ValidationError, OSError, ValueError) as exc:
         _die(exc)
@@ -795,8 +833,9 @@ def agent_runs_cmd(
         if not rows:
             typer.echo("no agent runs")
         for r in rows:
+            ingested = "yes" if r.get("ingested_at") else "no"
             typer.echo(
-                f"run-{r['id']} {r['role']:<13} {r['status']:<10} exit={r.get('exit_code')} "
+                f"run-{r['id']} {r['role']:<13} {r['status']:<10} exit={r.get('exit_code')} ingested={ingested} "
                 f"ref={r.get('task_ref')} detail={r.get('detail') or ''}"
             )
     except (VidhError, ValidationError, OSError) as exc:

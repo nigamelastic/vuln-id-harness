@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from .agents import ROLE_GRANTS, ROLE_NAMES, grant_summary
 from .cards import Card
 from .config import TargetPaths
@@ -71,6 +73,91 @@ METHODOLOGY_EXCERPTS: dict[str, tuple[str, ...]] = {
         "Never submit, email, or open public issues/PRs.",
         "Honesty: no speculation, no fabricated PoCs, no claimed impact not observed. One root cause per "
         "report; stop and flag if multiple root causes are listed.",
+    ),
+}
+
+
+_SWEEP_TEMPLATE = {
+    "kind": "sweep",
+    "hypotheses": [
+        {"id": "H-01", "title": "Concrete testable hypothesis", "source": "card-13", "status": "open", "notes": ""}
+    ],
+    "candidates": [
+        {
+            "ref": "C1",
+            "title": "One-line candidate title",
+            "class": "CWE-918 SSRF",
+            "component": "path/file.py:42",
+            "source": "card-03",
+            "summary": "What is wrong, where, who can trigger it.",
+            "preconditions": "Attacker position / required config / reachability.",
+            "root_cause": "Why the control fails.",
+            "attacker_gain": "Named concrete attacker gain.",
+            "bypass": False,
+        }
+    ],
+    "card_outcomes": [
+        {
+            "card": "03-ssrf-egress-redirects",
+            "result": "PASS",
+            "surfaces": ["surfaces checked"],
+            "variants": ["variants tried"],
+            "reason": "",
+            "candidate_refs": ["C1"],
+        }
+    ],
+    "notes": "Anything a human reviewer should know.",
+}
+
+_VERIFIER_TEMPLATE = {
+    "kind": "verifier",
+    "finding_id": "FIND-<target>-NNN",
+    "verdict": "confirmed",
+    "reproduces": True,
+    "control_safe": True,
+    "notes": "How you re-ran the local PoC from a fresh context and what you observed.",
+}
+
+_CHAIN_TEMPLATE = {
+    "kind": "chain",
+    "chains": [
+        {
+            "finding_ids": ["FIND-<target>-001", "FIND-<target>-002"],
+            "link_evidences": ["Verified local evidence that links finding 1 to finding 2"],
+            "end_state_impact": "End-state impact (scored by end state; never sum CVSS)",
+            "combined_cvss": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N",
+        }
+    ],
+    "notes": "",
+}
+
+_REPORT_TEMPLATE = {
+    "kind": "report",
+    "finding_ids": ["FIND-<target>-NNN"],
+    "notes": "Review notes; the harness renders the 10-section report locally.",
+}
+
+OUTPUT_CONTRACTS: dict[str, tuple[str, str]] = {
+    "sweep": (
+        "Return hypotheses, candidate records (address them with local refs such as C1), and per-card "
+        "outcomes. Every applicable card needs an outcome; a card PASS requires candidate_refs and SKIP "
+        "requires a reason. Candidates with a summary are advanced to TRIAGED by the harness.",
+        json.dumps(_SWEEP_TEMPLATE, indent=2),
+    ),
+    "poc-verifier": (
+        "Return one verdict for the finding under review after independently re-running the local PoC. "
+        "'confirmed' requires reproduces=true; notes must explain what you observed and the control outcome.",
+        json.dumps(_VERIFIER_TEMPLATE, indent=2),
+    ),
+    "chain-analyst": (
+        "Return verified chains across GATED/FINDING candidates only, with exactly one link evidence per "
+        "consecutive finding pair and a non-empty end-state impact (never sum CVSS).",
+        json.dumps(_CHAIN_TEMPLATE, indent=2),
+    ),
+    "report-writer": (
+        "Return the ids of FINDING candidates you reviewed. The harness validates each finding and renders "
+        "the 10-section report locally (one-root-cause guard applies).",
+        json.dumps(_REPORT_TEMPLATE, indent=2),
     ),
 }
 
@@ -200,6 +287,20 @@ def render_role_brief(
             "## Methodology excerpts (authoritative — full text in METHODOLOGY.md)",
         ]
         lines += [f"- {item}" for item in (*COMMON_METHODOLOGY, *METHODOLOGY_EXCERPTS[role])]
+    desc, template = OUTPUT_CONTRACTS[role]
+    lines += [
+        "",
+        "## Required output contract (structured result)",
+        desc,
+        "",
+        "Finish your response with exactly one fenced code block tagged `json vidh-result` containing one "
+        "JSON object matching this template (replace placeholders with real values from your work):",
+        "```json vidh-result",
+        template,
+        "```",
+        "The harness validates the object against a strict schema and applies it via `vidh agent ingest` / "
+        "`vidh agent run --ingest`. Invalid or unsafe results are rejected without changing the workspace.",
+    ]
     if role == "report-writer":
         lines += [
             "",

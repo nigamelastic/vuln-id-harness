@@ -99,9 +99,34 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   started_at TEXT,
   finished_at TEXT,
   exit_code INTEGER,
-  detail TEXT
+  detail TEXT,
+  brief_path TEXT,
+  artifact_path TEXT,
+  stdout TEXT,
+  ingested_at TEXT
 );
 """
+
+# Additive migrations for databases created by earlier versions (table -> column -> DDL type).
+_MIGRATIONS: dict[str, dict[str, str]] = {
+    "findings": {"advisory_url": "TEXT", "external_state": "TEXT"},
+    "agent_runs": {
+        "brief_path": "TEXT",
+        "artifact_path": "TEXT",
+        "stdout": "TEXT",
+        "ingested_at": "TEXT",
+    },
+}
+
+
+def _ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> list[str]:
+    existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    added: list[str] = []
+    for name, ddl in columns.items():
+        if name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+            added.append(name)
+    return added
 
 
 def connect(db_path: Path | str) -> sqlite3.Connection:
@@ -114,6 +139,8 @@ def init_db(db_path: Path | str) -> None:
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     with connect(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        for table, columns in _MIGRATIONS.items():
+            _ensure_columns(conn, table, columns)
         conn.commit()
 
 
@@ -368,12 +395,30 @@ def start_agent_run(conn: sqlite3.Connection, repo: str, role: str, task_ref: st
 
 
 def finish_agent_run(
-    conn: sqlite3.Connection, run_id: int, *, status: str, exit_code: int | None, detail: str = ""
+    conn: sqlite3.Connection,
+    run_id: int,
+    *,
+    status: str,
+    exit_code: int | None,
+    detail: str = "",
+    brief_path: str | None = None,
+    artifact_path: str | None = None,
+    stdout: str | None = None,
 ) -> None:
     conn.execute(
-        "UPDATE agent_runs SET status=?, exit_code=?, detail=?, finished_at=? WHERE id=?",
-        (status, exit_code, detail, now_iso(), run_id),
+        "UPDATE agent_runs SET status=?, exit_code=?, detail=?, finished_at=?, "
+        "brief_path=?, artifact_path=?, stdout=? WHERE id=?",
+        (status, exit_code, detail, now_iso(), brief_path, artifact_path, stdout, run_id),
     )
+    conn.commit()
+
+
+def get_agent_run(conn: sqlite3.Connection, run_id: int) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM agent_runs WHERE id=?", (run_id,)).fetchone()
+
+
+def mark_agent_run_ingested(conn: sqlite3.Connection, run_id: int) -> None:
+    conn.execute("UPDATE agent_runs SET ingested_at=? WHERE id=?", (now_iso(), run_id))
     conn.commit()
 
 

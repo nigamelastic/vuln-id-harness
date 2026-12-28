@@ -129,3 +129,32 @@ Append-only record of implementation decisions, per `BUILDER-AGENTS.md`.
   validation, target count, finding parseability). Failures exit non-zero; optional tools
   are warnings only.
 - **Version**: 0.3.0.
+
+## 2026-12-28 — v0.4.0 (structured agent result ingestion + CI matrix + release workflow)
+
+- **Structured agent output contract**: agents finish with exactly one fenced
+  ` ```json vidh-result ` block; extraction picks the *last* matching block and ignores plain
+  `json` blocks. `AGENT_RESULT_MODELS` maps role → pydantic model (`sweep` →
+  `SweepAgentResult`, `poc-verifier` → `VerifierAgentResult`, `chain-analyst` →
+  `ChainAgentResult`, `report-writer` → `ReportAgentResult`). Parse-time validators reject
+  PASS-without-refs, SKIP-without-reason, unknown refs, duplicate refs/cards, confirmed
+  without `reproduces=true`, placeholder notes, unverified chain links, invalid CVSS.
+- **Ingestion** (`agent_ingest.ingest_agent_run`): run must exist for the target repo, be
+  `completed`, and not previously ingested (`agent_runs.ingested_at`). Sweep pre-validates
+  card ids against the workspace library before any side effect; candidates are created via
+  `candidate_new` (auto-advance to TRIAGED via `candidate_advance` when a summary exists),
+  card outcomes via `audit_card`, hypotheses merged into the plan (update by id, append with
+  generated H-NN). Verifier verdict is written into `verifier_verdict` (run id included, no
+  status change; terminal candidates reject). Chains call `chain_add`; reports call
+  `report.generate_report` after pre-checking every id is FINDING. All ingestion events are
+  journaled.
+- **Ledger**: `agent_runs` gains `brief_path`, `artifact_path`, `stdout` (capped 20 KB),
+  `ingested_at`. `init_db` applies additive column migrations for DBs created by older
+  versions (findings.advisory_url/external_state, agent_runs.*).
+- **CLI**: `vidh agent run --finding ID --ingest`, `vidh agent ingest <target> <run-id>`
+  (accepts `run-N` or `N`), `vidh candidate new --attacker-gain`.
+- **CI / release**: CI matrix over Python 3.11/3.12/3.13 (ubuntu); new `release.yml` builds
+  sdist+wheel on `v*` tags and creates a GitHub Release with artifacts via `gh release
+  create` (uses GITHUB_TOKEN; not an advisory submission path).
+- **Docs**: `docs/agent-orchestration.md` added; README/run-an-audit/ROADMAP updated.
+- **Version**: 0.4.0.

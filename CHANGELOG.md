@@ -6,6 +6,41 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-28
+
+### Added
+
+- **Structured agent result contract + validated ingestion** (closes the Phase 3 automation
+  loop):
+  - Every role brief now ends with a `## Required output contract` section containing a
+    `json vidh-result` JSON template (sweep: hypotheses/candidates/card outcomes; verifier:
+    finding verdict + reproduces/control_safe/notes; chain-analyst: verified chains;
+    report-writer: report finding ids).
+  - Strict pydantic schemas `SweepAgentResult`, `VerifierAgentResult`, `ChainAgentResult`,
+    `ReportAgentResult` (`AGENT_RESULT_MODELS`); extraction takes the last
+    ```` ```json vidh-result ```` block only.
+  - `vidh agent ingest <target> <run-id>` and `vidh agent run ... --ingest` apply results
+    through the same audited workflow functions as the CLI: candidates created via
+    `candidate_new` (auto `TRIAGED` when a summary is present), card outcomes via
+    `audit_card`, verifier verdict recorded into the finding without advancing state,
+    chains via `chain_add`, reports via `report gen` (FINDING-only, one-root-cause guard).
+  - Pre-validation before mutation (unknown cards, unknown refs, duplicate cards/refs,
+    `PASS` without candidate ref, `SKIP` without reason all reject the whole result with
+    nothing changed); only `completed` runs can be ingested; ingestion is single-use and
+    journaled (`agent.ingest`, `agent.ingest.verdict`, run id attached).
+- **`vidh agent run --finding <id>`** includes the candidate finding quarantined in the
+  brief (plus lab/verify/gate paths) for verifier/chain tasks.
+- **`vidh candidate new --attacker-gain`** flag; `agent_runs` ledger columns
+  `brief_path`, `artifact_path`, `stdout`, `ingested_at`; additive `init_db` migrations for
+  databases created by earlier versions; agent runs listing shows `ingested=yes|no`.
+- **CI matrix** across Python 3.11 / 3.12 / 3.13 plus a **release workflow** that builds
+  sdist+wheel and publishes a GitHub Release on `v*` tags.
+- `docs/agent-orchestration.md` (roles, grants, JSON contracts, ingestion rules, budgets).
+
+### Changed
+
+- Version bumped to 0.4.0; README, operator docs and ROADMAP status updated.
+
 ## [0.3.0] — 2026-12-28
 
 ### Added

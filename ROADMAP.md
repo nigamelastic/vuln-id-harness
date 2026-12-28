@@ -99,14 +99,16 @@ Acceptance criteria:
 
 ## Phase 3 — Agent orchestration & fresh-context roles
 
-**Status:** ◐ Implemented in v0.2.0–v0.3.0 as a safe, operator-driven runtime: role briefs
-with untrusted-input quarantine and per-role methodology excerpts, `AgentBackend` +
-`SubprocessBackend` (host agent CLI on stdin), fresh context per spawned process,
-`AgentBudget` (max turns, wall-clock kill, stale-run marking), ledger `agent_runs` +
-artifacts, least-privilege tool allowlists (`report-writer` has no shell/network),
-prompt-injection canary tests, finding-scoped verifier briefs, and
-`vidh agent run/runs/grants`. Running a full sweep/verify loop still requires the operator
-to connect a capable host agent CLI (`--backend-cmd` / `$VIDH_AGENT_CMD`); no bundled LLM.
+**Status:** ✅ Implemented in v0.2.0–v0.4.0 as a safe runtime: role briefs with
+untrusted-input quarantine, per-role methodology excerpts and **structured `json vidh-result`
+output contracts**; `AgentBackend` + `SubprocessBackend` (host agent CLI on stdin); fresh
+context per spawned process; `AgentBudget` (max turns, wall-clock kill, stale-run marking);
+ledger `agent_runs` + artifacts; least-privilege tool allowlists (`report-writer` has no
+shell/network); prompt-injection canary tests; finding-scoped verifier briefs; and validated
+result ingestion (`vidh agent ingest` / `vidh agent run --ingest`) that applies sweep
+hypotheses/candidates/card outcomes, verifier verdicts, verified chains, and report
+generation through the audited workflow functions. The operator supplies a capable host
+agent CLI (`--backend-cmd` / `$VIDH_AGENT_CMD`); no LLM is bundled.
 
 **Goal:** automate the judgmental steps with role-scoped agents, Decepticon-style, without
 losing determinism or safety.

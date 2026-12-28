@@ -291,6 +291,152 @@ class ChainRecord(_YamlMixin):
         return self
 
 
+# --------------------------------------------------------------------------- structured agent results
+
+
+class AgentHypothesis(BaseModel):
+    id: str | None = None
+    title: str
+    source: str = "agent"
+    status: Literal["open", "confirmed", "dropped"] = "open"
+    notes: str = ""
+
+    @field_validator("title")
+    @classmethod
+    def _title_needed(cls, v: str) -> str:
+        if is_placeholder(v):
+            raise ValueError("hypothesis title is required")
+        return v.strip()
+
+
+class AgentCandidate(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    ref: str
+    title: str
+    cls: str = Field(alias="class")
+    component: str
+    source: str = "agent"
+    summary: str = ""
+    preconditions: str = ""
+    root_cause: str = ""
+    attacker_gain: str | None = None
+    bypass: bool = False
+
+    @field_validator("ref", "title", "cls", "component")
+    @classmethod
+    def _required(cls, v: str) -> str:
+        if is_placeholder(v):
+            raise ValueError("candidate ref/title/class/component are required")
+        return v.strip()
+
+
+class AgentCardOutcome(BaseModel):
+    card: str
+    result: Literal["PASS", "FAIL", "SKIP"]
+    surfaces: list[str] = Field(default_factory=list)
+    variants: list[str] = Field(default_factory=list)
+    reason: str = ""
+    candidate_refs: list[str] = Field(default_factory=list)
+
+    @field_validator("card")
+    @classmethod
+    def _card_required(cls, v: str) -> str:
+        if is_placeholder(v):
+            raise ValueError("card id is required")
+        return v.strip()
+
+
+class SweepAgentResult(BaseModel):
+    kind: Literal["sweep"] = "sweep"
+    hypotheses: list[AgentHypothesis] = Field(default_factory=list)
+    candidates: list[AgentCandidate] = Field(default_factory=list)
+    card_outcomes: list[AgentCardOutcome] = Field(default_factory=list)
+    notes: str = ""
+
+    @model_validator(mode="after")
+    def _consistent_refs(self) -> SweepAgentResult:
+        refs = [c.ref for c in self.candidates]
+        if len(refs) != len(set(refs)):
+            raise ValueError("duplicate candidate ref in sweep result")
+        ref_set = set(refs)
+        cards = [o.card for o in self.card_outcomes]
+        if len(cards) != len(set(cards)):
+            raise ValueError("duplicate card outcome in sweep result")
+        for outcome in self.card_outcomes:
+            if outcome.result == "PASS" and not outcome.candidate_refs:
+                raise ValueError(f"card {outcome.card}: PASS requires at least one candidate_ref")
+            if outcome.result == "SKIP" and is_placeholder(outcome.reason):
+                raise ValueError(f"card {outcome.card}: SKIP requires a reason")
+            unknown = [r for r in outcome.candidate_refs if r not in ref_set]
+            if unknown:
+                raise ValueError(f"card {outcome.card}: unknown candidate_ref(s) {unknown}")
+        return self
+
+
+class VerifierAgentResult(BaseModel):
+    kind: Literal["verifier"] = "verifier"
+    finding_id: str
+    verdict: Literal["confirmed", "denied"]
+    reproduces: bool
+    control_safe: bool | None = None
+    notes: str
+
+    @field_validator("finding_id", "notes")
+    @classmethod
+    def _required(cls, v: str) -> str:
+        if is_placeholder(v):
+            raise ValueError("finding_id and notes are required")
+        return v.strip()
+
+    @model_validator(mode="after")
+    def _verdict_consistency(self) -> VerifierAgentResult:
+        if self.verdict == "confirmed" and not self.reproduces:
+            raise ValueError("verdict 'confirmed' requires reproduces=true")
+        return self
+
+
+class AgentChainItem(BaseModel):
+    finding_ids: list[str]
+    link_evidences: list[str]
+    end_state_impact: str
+    combined_cvss: str | None = None
+
+    @model_validator(mode="after")
+    def _check_chain(self) -> AgentChainItem:
+        if len(self.finding_ids) < 2:
+            raise ValueError("a chain needs at least two findings")
+        if len(self.link_evidences) != len(self.finding_ids) - 1:
+            raise ValueError("provide exactly one link evidence per consecutive finding pair")
+        if any(is_placeholder(ev) for ev in self.link_evidences):
+            raise ValueError("chain link evidence must be non-empty (verified links only)")
+        if is_placeholder(self.end_state_impact):
+            raise ValueError("chain end_state_impact is required")
+        if self.combined_cvss:
+            validate_cvss_vector(self.combined_cvss)
+        return self
+
+
+class ChainAgentResult(BaseModel):
+    kind: Literal["chain"] = "chain"
+    chains: list[AgentChainItem] = Field(min_length=1)
+    notes: str = ""
+
+
+class ReportAgentResult(BaseModel):
+    kind: Literal["report"] = "report"
+    finding_ids: list[str] = Field(min_length=1)
+    notes: str = ""
+
+
+AGENT_RESULT_MODELS: dict[str, type[BaseModel]] = {
+    "sweep": SweepAgentResult,
+    "poc-verifier": VerifierAgentResult,
+    "chain-analyst": ChainAgentResult,
+    "report-writer": ReportAgentResult,
+}
+
+
 # --------------------------------------------------------------------------- YAML helpers
 
 

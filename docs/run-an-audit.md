@@ -183,7 +183,9 @@ uv run vidh chain add owner/repo --ids FIND-repo-001,FIND-repo-002 \
 
 ```bash
 export VIDH_AGENT_CMD="<your-agent-cli> --some-flag"   # or pass --backend-cmd
-uv run vidh agent run owner/repo --role sweep --task-ref sweep-1 --timeout 600
+uv run vidh agent run owner/repo --role sweep --task-ref sweep-1 --timeout 600 --ingest
+uv run vidh agent run owner/repo --role poc-verifier --finding FIND-repo-001 --ingest
+uv run vidh agent ingest owner/repo run-3                # or ingest a completed run later
 uv run vidh agent runs owner/repo --json
 uv run vidh agent runs owner/repo --mark-stale 3600     # kill/mark-stale path for hung tasks
 uv run vidh agent grants
@@ -191,3 +193,8 @@ uv run vidh agent grants
 
 The brief is passed on stdin; the runner enforces the role's wall-clock budget, records the
 run in `ledger.sqlite` (`agent_runs`) and `agent_runs/run-<id>.md`, and marks stale runs.
+Agents end with a fenced `json vidh-result` block described in
+[`docs/agent-orchestration.md`](agent-orchestration.md); `--ingest` (or `vidh agent ingest`)
+validates it strictly and applies it through the audited workflow functions (sweep
+hypotheses/candidates/card outcomes, verifier verdict, verified chains, or report
+generation). Only completed runs can be ingested, and only once.

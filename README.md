@@ -243,7 +243,7 @@ These aren't guidelines — they're enforced in code and CI:
 | `vidh handoff <target>` | Write the local human-submission package (never submits) |
 | `vidh chain add <target> ...` | Record a verified chain (per-link evidence, end-state scored) |
 | `vidh brief render <target> --role ... [--finding ID]` | Render a fresh-context role brief (methodology excerpts + quarantine) |
-| `vidh agent run\|runs\|grants` | Run a role task with budgets/ledger/stale handling, or inspect grants |
+| `vidh agent run\|ingest\|runs\|grants` | Run a role task (`--finding`, `--ingest`), apply a structured result, inspect runs/grants |
 | `vidh card list\|validate` | Inspect or validate the pattern library |
 | `vidh replay <fixture-dir>` | Run a replay fixture end-to-end offline |
 | `vidh ledger sync [--online]` | Read-only refresh of external advisory state for findings |
@@ -252,6 +252,7 @@ These aren't guidelines — they're enforced in code and CI:
 | `vidh doctor` | Environment + workspace health check (git/gh, ledger, cards, findings, safety gate) |
 
 Step-by-step guides: [`docs/run-an-audit.md`](docs/run-an-audit.md) ·
+[`docs/agent-orchestration.md`](docs/agent-orchestration.md) ·
 [`docs/triage-a-candidate.md`](docs/triage-a-candidate.md) ·
 [`docs/add-a-pattern-card.md`](docs/add-a-pattern-card.md) ·
 [`docs/add-a-replay-fixture.md`](docs/add-a-replay-fixture.md).
@@ -266,13 +267,28 @@ brief on stdin:
 ```bash
 uv run vidh agent run owner/repo --role sweep \
   --backend-cmd "<your-agent-cli> --non-interactive" \
-  --task-ref sweep-1 --timeout 900
+  --task-ref sweep-1 --timeout 900 --ingest
 ```
 
-Each run gets a fresh brief (tool grant, cards, constraints, quarantined excerpts), a
-wall-clock budget, a ledger record, and an artifact under `agent_runs/`. Hung runs are
-killed and marked stale. You can also skip the runner and feed `briefs/<role>.md` to a
-human or agent manually — everything still works.
+Each run gets a fresh brief (tool grant, cards, the role's methodology excerpts, hard
+constraints, quarantined excerpts, and a **structured result contract**), a wall-clock
+budget, a ledger record, and an artifact under `agent_runs/`. Hung runs are killed and
+marked stale.
+
+When the agent finishes with a fenced `json vidh-result` block, `--ingest` (or
+`vidh agent ingest <target> <run-id>`) validates it strictly and applies it through the same
+audited functions the CLI uses — creating hypotheses/candidates/card outcomes, recording a
+verifier verdict, adding verified chains, or generating reports. Nothing bypasses the state
+machine or gates; invalid results are rejected without changing the workspace.
+
+```bash
+# verifier brief includes the candidate finding (quarantined) + lab paths
+uv run vidh agent run owner/repo --role poc-verifier --finding FIND-repo-001 \
+  --backend-cmd "<your-agent-cli> --non-interactive" --ingest
+```
+
+You can also skip the runner and feed `briefs/<role>.md` to a human or agent manually —
+everything still works. Details and JSON schemas: `docs/agent-orchestration.md`.
 
 ---
 
@@ -283,10 +299,11 @@ human or agent manually — everything still works.
 | Phase 0 — skeleton + safety rails | ✅ Done |
 | Phase 1 — end-to-end replay pipeline | ✅ Done |
 | Phase 2 — pattern library + candidate disciplines | ✅ Done |
-| Phase 3 — agent orchestration | ✅ Operator-driven runtime (methodology-rich briefs, budgets, run ledger, tool allowlists); bring your own agent CLI |
+| Phase 3 — agent orchestration | ✅ Briefs with methodology + structured result contracts, budgets, run ledger, tool allowlists, validated result ingestion; bring your own agent CLI |
 | Phase 4 — scale & operator workflow | ✅ Queue/lock, lab helpers, ledger sync, export, 11 fixtures, `doctor`, docs |
 
-Tested with `pytest` (offline), `ruff`, and a safety grep-gate; CI runs all three.
+Tested with `pytest` (offline), `ruff`, and a safety grep-gate; CI runs all three on Python
+3.11, 3.12 and 3.13, and `v*` tags publish wheels + sdist via GitHub Releases.
 
 ### Want the details?
 
@@ -295,6 +312,8 @@ Tested with `pytest` (offline), `ruff`, and a safety grep-gate; CI runs all thre
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — components, data model, safety architecture.
 - [`ROADMAP.md`](ROADMAP.md) — phased plan with acceptance criteria and status.
 - [`CHANGELOG.md`](CHANGELOG.md) · [`decisions.md`](decisions.md) — what changed and why.
+- [`docs/agent-orchestration.md`](docs/agent-orchestration.md) — agent runner, tool grants,
+  structured `json vidh-result` contracts, and ingestion rules.
 - [`templates/`](templates/) — finding, report, pattern-card, sweep-brief, and state schemas.
 
 ---
