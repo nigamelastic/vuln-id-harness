@@ -6,6 +6,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.1] — 2026-12-28
+
+### Changed
+
+- PyPI packaging metadata: license, authors, classifiers, keywords, project URLs.
+- Version aligned with the shipped 1.1.x operator-experience line.
+
 ## [1.0.0] — 2026-12-28
 
 First stable release. All roadmap phases (0–4) are complete: an operator can go from

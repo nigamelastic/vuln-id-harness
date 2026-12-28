@@ -4,15 +4,40 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vidh"
-version = "1.0.0"
-description = "vuln-id-harness: autonomous vulnerability-identification harness for open-source targets (identification-only, disclosure-safe)"
+version = "1.1.1"
+description = "Autonomous vulnerability-identification harness for open-source targets (identification-only, disclosure-safe)"
 readme = "README.md"
 requires-python = ">=3.11"
+license = { file = "LICENSE" }
+authors = [{ name = "Kshitij Nigam", email = "nigamelastic@gmail.com" }]
+keywords = ["security", "vulnerability-research", "appsec", "agents", "cli", "responsible-disclosure"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "License :: OSI Approved :: Apache Software License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Topic :: Software Development :: Quality Assurance",
+  "Typing :: Typed",
+]
 dependencies = [
   "pydantic>=2.7",
   "pyyaml>=6.0",
   "typer>=0.12",
 ]
+
+[project.urls]
+Homepage = "https://github.com/nigamelastic/vuln-id-harness"
+Repository = "https://github.com/nigamelastic/vuln-id-harness"
+Issues = "https://github.com/nigamelastic/vuln-id-harness/issues"
+Changelog = "https://github.com/nigamelastic/vuln-id-harness/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/nigamelastic/vuln-id-harness#readme"
 
 [project.scripts]
 vidh = "vidh.cli:main"
