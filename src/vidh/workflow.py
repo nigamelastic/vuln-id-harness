@@ -81,6 +81,42 @@ def _paths(root: str | Path, target: str) -> config.TargetPaths:
     return config.resolve_target(config.require_initialized(root), target)
 
 
+def _maybe_record_outcome_learning(root: Path, paths: config.TargetPaths, doc: FindingDoc, reason: str = "") -> None:
+    """Best-effort: record terminal candidate outcomes into workspace memory."""
+    try:
+        from .learnings import add_learning
+
+        status = doc.meta.status
+        kind_map = {
+            "FINDING": "confirmed",
+            "DROP": "false-positive",
+            "QUEUE": "note",
+            "NEAR-MISS": "near-miss",
+            "DUPLICATE": "duplicate",
+            "KNOWN": "duplicate",
+        }
+        kind = kind_map.get(status)
+        if not kind:
+            return
+        lesson = reason or status
+        if status == "FINDING":
+            lesson = f"Confirmed {doc.meta.cls} at {doc.meta.component}. " + (
+                f"Gain: {one_line(doc.meta.attacker_gain)}" if doc.meta.attacker_gain else "Evidence-backed finding."
+            )
+        elif reason:
+            lesson = one_line(reason)
+        add_learning(
+            root,
+            target=paths.repo,
+            kind=kind,
+            title=f"{doc.meta.id}: {one_line(doc.title)}",
+            lesson=lesson,
+            refs=doc.meta.id,
+        )
+    except Exception:
+        return
+
+
 def _event(
     paths: config.TargetPaths,
     conn,
@@ -642,6 +678,7 @@ def candidate_advance(
             finding_id,
             f"{src}->{dst}" + (f" reason={one_line(reason)}" if reason else ""),
         )
+    _maybe_record_outcome_learning(root, paths, doc, reason=reason)
     return doc
 
 
@@ -975,6 +1012,7 @@ def candidate_gate(
             finding_id,
             f"{src_status}->GATED->{final_label} gates=" + json.dumps(verdicts, sort_keys=True),
         )
+    _maybe_record_outcome_learning(root, paths, doc, reason=reason)
     return doc
 
 

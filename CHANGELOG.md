@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.2] — 2027-01-01
+
+### Changed
+
+- Terminal candidate outcomes (FINDING/DROP/QUEUE/NEAR-MISS/DUPLICATE/KNOWN) are now auto-recorded into workspace learnings memory (best-effort), so real exercises feed future briefs without manual bookkeeping.
+
 ## [1.2.1] — 2027-01-01
 
 ### Added
