@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security issue in vidh
+    url: https://github.com/nigamelastic/vuln-id-harness/security/advisories/new
+    about: Report vulnerabilities in vidh privately.

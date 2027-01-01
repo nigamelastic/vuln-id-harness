@@ -28,3 +28,6 @@ replay:
 
 clean:
 	rm -rf .pytest_cache .ruff_cache
+
+smoke:
+	bash scripts/smoke_e2e.sh

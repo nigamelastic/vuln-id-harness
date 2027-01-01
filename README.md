@@ -42,10 +42,22 @@ It stops at the report. **A human always reviews and submits.**
 Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
+# from source
+git clone https://github.com/nigamelastic/vuln-id-harness.git
+cd vuln-id-harness
 uv sync --dev
 uv run vidh init
 uv run vidh replay fixtures/jupyterhub-1-next-url-htab
 ```
+
+Full local smoke (init → stub-agent pipeline → verify → gate → report → handoff):
+
+```bash
+make smoke
+```
+
+> PyPI package metadata is ready (`uv build` works). Once the `publish` workflow is run by
+> the maintainer, you’ll also be able to `uv tool install vidh` / `uvx vidh`.
 
 That last command creates a temporary workspace and runs the whole pipeline on a sanitized
 copy of a real filed finding: intake → audit plan → candidate → local PoC under the network

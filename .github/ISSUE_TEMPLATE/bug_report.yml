@@ -1,0 +1,27 @@
+name: Bug report
+description: Report a problem with vidh (not a vulnerability in vidh itself)
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security issues in vidh itself, use GitHub private vulnerability reporting (see SECURITY.md). Do not post secrets or real third-party vulnerability details here.
+  - type: input
+    id: version
+    attributes:
+      label: vidh version
+      placeholder: "vidh --version"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Command run, expected behavior, actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction / logs
+      description: Minimal steps or sanitized logs. Do not include secrets or private target details.
