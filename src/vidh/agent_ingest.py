@@ -264,6 +264,47 @@ def _apply_result(
     return summary
 
 
+def _read_result_text(file: str | Path) -> tuple[str, str]:
+    if str(file) == "-":
+        import sys
+
+        return sys.stdin.read(), "<stdin>"
+    source = str(Path(file))
+    try:
+        return Path(file).read_text(encoding="utf-8"), source
+    except OSError as exc:
+        raise VidhError(f"cannot read result file {source}: {exc}") from exc
+
+
+def check_result_file(role: str, file: str | Path) -> dict:
+    """Validate a structured agent result file without mutating any workspace."""
+    text, source = _read_result_text(file)
+    result = parse_agent_result(role, text)
+    summary: dict = {"ok": True, "role": role, "source": source, "kind": getattr(result, "kind", role)}
+    if isinstance(result, SweepAgentResult):
+        summary.update(
+            {
+                "hypotheses": len(result.hypotheses),
+                "candidates": [{"ref": c.ref, "title": c.title, "class": c.cls} for c in result.candidates],
+                "card_outcomes": len(result.card_outcomes),
+            }
+        )
+    elif isinstance(result, VerifierAgentResult):
+        summary.update(
+            {
+                "finding_id": result.finding_id,
+                "verdict": result.verdict,
+                "reproduces": result.reproduces,
+                "control_safe": result.control_safe,
+            }
+        )
+    elif isinstance(result, ChainAgentResult):
+        summary.update({"chains": len(result.chains)})
+    elif isinstance(result, ReportAgentResult):
+        summary.update({"finding_ids": result.finding_ids})
+    return summary
+
+
 def ingest_result_file(root: str | Path, target: str, role: str, file: str | Path) -> dict:
     """Validate a structured result from a file (or '-') and apply it via audited workflow functions.
 
@@ -272,17 +313,7 @@ def ingest_result_file(root: str | Path, target: str, role: str, file: str | Pat
     """
     root = config.require_initialized(root)
     paths = config.resolve_target(root, target)
-    if str(file) == "-":
-        import sys
-
-        text = sys.stdin.read()
-        source = "<stdin>"
-    else:
-        source = str(Path(file))
-        try:
-            text = Path(file).read_text(encoding="utf-8")
-        except OSError as exc:
-            raise VidhError(f"cannot read result file {source}: {exc}") from exc
+    text, source = _read_result_text(file)
     result = parse_agent_result(role, text)
     summary = _apply_result(root, paths, role, result, verifier_label="manual")
     with connect(root / "ledger.sqlite") as conn:

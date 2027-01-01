@@ -38,6 +38,7 @@ run can be ingested at most once.
 For manual use (no host-agent CLI), save the agent's JSON result to a file and ingest it:
 
 ```bash
+vidh agent check-result --role sweep --file result.json   # validate only (no workspace mutation)
 vidh agent ingest owner/repo --role sweep --file result.json
 # or pipe stdin:
 cat result.json | vidh agent ingest owner/repo --role sweep --file -

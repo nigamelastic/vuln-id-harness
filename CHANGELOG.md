@@ -6,6 +6,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.3] — 2027-01-01
+
+### Added
+
+- `vidh agent check-result --role ... --file ...` validates a structured result (raw JSON or fenced block) without mutating a workspace.
+- `vidh dashboard` shows per-target next-action hints.
+
 ## [1.2.2] — 2027-01-01
 
 ### Changed

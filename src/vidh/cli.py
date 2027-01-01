@@ -898,6 +898,19 @@ def agent_ingest_cmd(
         _die(exc)
 
 
+@agent_app.command("check-result")
+def agent_check_result_cmd(
+    role: str = typer.Option(..., "--role", help="Role that produced the result."),
+    file: str = typer.Option(..., "--file", "-f", help="Result file ('-' for stdin)."),
+) -> None:
+    """Validate a structured `json vidh-result` block or raw JSON file (no workspace mutation)."""
+    try:
+        res = agent_ingest.check_result_file(role, file)
+        typer.echo(json.dumps(res, indent=2))
+    except (VidhError, ValidationError, OSError, ValueError) as exc:
+        _die(exc)
+
+
 @agent_app.command("runs")
 def agent_runs_cmd(
     ctx: typer.Context,

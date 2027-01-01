@@ -532,3 +532,21 @@ def test_cli_agent_ingest_manual_file(tmp_path):
     )
     assert r2.exit_code == 1
     assert "not both" in r2.output
+
+
+def test_check_result_file_does_not_mutate(tmp_path):
+    root = tmp_path / "ws"
+    paths = support.start_audit(root)
+    raw = tmp_path / "sweep.json"
+    raw.write_text(json.dumps(SWEEP_RESULT), encoding="utf-8")
+    res = agent_ingest.check_result_file("sweep", raw)
+    assert res["ok"] is True
+    assert res["role"] == "sweep"
+    assert len(res["candidates"]) == 2
+    # no files created
+    assert list(paths.findings_dir.glob("FIND-*.md")) == []
+
+    r = runner.invoke(app, ["agent", "check-result", "--role", "sweep", "--file", str(raw)])
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.output)
+    assert out["ok"] is True

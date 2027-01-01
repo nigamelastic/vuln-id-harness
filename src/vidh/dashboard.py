@@ -51,6 +51,23 @@ def _target_summary(root: Path, tdir: Path) -> dict:
     audit_report = tdir / "AUDIT-REPORT.md"
     entry["has_audit_report"] = audit_report.exists()
     entry["queue"] = None
+    # next-action hint
+    cov = entry.get("card_coverage")
+    statuses = entry.get("findings_by_status") or {}
+    if cov is None:
+        entry["next_action"] = "run `vidh audit start`"
+    elif statuses.get("FINDING"):
+        entry["next_action"] = "generate report/handoff (`vidh report gen` / `vidh handoff`)"
+    elif statuses.get("REPRODUCED") or statuses.get("FIX-TESTED"):
+        entry["next_action"] = "gate candidate (`vidh candidate gate ...`)"
+    elif statuses.get("TRIAGED"):
+        entry["next_action"] = "stage lab PoC and run `vidh verify run`"
+    elif cov.get("pending"):
+        entry["next_action"] = "complete card outcomes / run sweep"
+    elif not entry["has_audit_report"]:
+        entry["next_action"] = "write audit report (`vidh audit report`)"
+    else:
+        entry["next_action"] = "review learnings / pick next target"
     return entry
 
 
@@ -141,9 +158,10 @@ def format_dashboard_text(dash: dict) -> str:
             cov_str = f"cards {cov['resolved']}/{cov['total']}" if cov else "no plan yet"
             q = t.get("queue")
             q_str = f" queue={q['status']}" + (f"({q['worker']})" if q and q.get("worker") else "") if q else ""
+            nxt = f" next={t['next_action']}" if t.get("next_action") else ""
             lines.append(
                 f"  {t['repo']:<36} stage={t['stage']:<12} findings={t['findings_total']} "
-                f"{cov_str}{q_str} statuses={t['findings_by_status'] or 'none'}"
+                f"{cov_str}{q_str} statuses={t['findings_by_status'] or 'none'}{nxt}"
             )
         lines.append("")
     else:
