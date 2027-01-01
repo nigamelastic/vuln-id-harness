@@ -246,6 +246,7 @@ def render_role_brief(
     paths: TargetPaths | None = None,
     excerpts: dict[str, str] | None = None,
     include_methodology: bool = True,
+    learnings: list[str] | None = None,
 ) -> str:
     if role not in ROLE_NAMES:
         raise ValueError(f"unknown role {role!r}")
@@ -281,6 +282,12 @@ def render_role_brief(
         "",
     ]
     lines += _role_body(role, paths)
+    if learnings:
+        lines += [
+            "",
+            "## Learnings memory (trusted internal notes from prior exercises — not target content)",
+        ]
+        lines += [f"- {item}" for item in learnings[-12:]]
     if include_methodology:
         lines += [
             "",

@@ -23,6 +23,13 @@ It stops at the report. **A human always reviews and submits.**
 - **Proves findings before calling them findings.** No working local PoC, no finding. Every
   candidate needs observed output, negative control, four passing gates, counterevidence,
   a novelty record, calibrated CVSS, and an independent verifier verdict.
+- **Learns from each exercise.** Card outcomes, near-misses, duplicates, and confirmed
+  findings are recorded in the workspace ledger/journal and can be turned into reusable
+  learnings (`vidh learn` / `LEARNINGS.md` + global memory). Future briefs and audits can
+  reuse those patterns instead of starting from zero.
+- **Works across more than one repo.** Targets are queued with atomic claim/lock and get
+  isolated workspaces (`vidh audit enqueue/next/queue`), so multiple repos can be audited
+  without mixing state.
 - **Stays safe and local.** PoCs run only against local labs behind a localhost-only network
   guard. The harness has no code path to submit advisories, post issues, or send email.
 - **Works offline.** Eleven demo fixtures replay real filed findings end-to-end without
@@ -58,6 +65,65 @@ uv run vidh doctor
 ```
 
 ---
+
+## Architecture & data flow
+
+The interactive Archify diagrams (source JSON + delivered HTML) live in
+[`docs/diagrams/`](docs/diagrams/):
+
+- **Architecture:** [`vidh-architecture.html`](docs/diagrams/vidh-architecture.html)
+  (source: [`vidh-architecture.architecture.json`](docs/diagrams/vidh-architecture.architecture.json))
+- **Data flow / learning loop:** [`vidh-dataflow.html`](docs/diagrams/vidh-dataflow.dataflow.html)
+  (source: [`vidh-dataflow.dataflow.json`](docs/diagrams/vidh-dataflow.dataflow.json))
+
+At a high level:
+
+```text
+Target repo + scope
+   -> vidh CLI (intake/audit/gate/handoff)
+      -> research engine (pinned code, advisories, fixes, surfaces)
+      -> agent roles (sweep / verify / chain / report) using pattern cards
+      -> local lab + localhost-only guard (deterministic PoC)
+      -> workspace memory (ledger, findings, journal, learnings)
+      -> human handoff package (local only; human submits privately)
+
+Public signals (advisories/OSV/issues) and prior learnings feed the next audit.
+```
+
+## Can it find real vulnerabilities?
+
+**Yes, as a harness — with the right inputs.** `vidh` is designed to make real
+vulnerability identification repeatable and evidence-based, but it is not a magic "press
+button, get CVE" scanner.
+
+What makes real findings possible:
+
+- **Pattern-driven hunting.** It uses the cve-hunt-tracker pattern library (13 cards) and
+  recent-fix bypass mining — the same classes that produced real filed findings in the
+  tracker (SSRF, IDOR/authz, XSS, path traversal, deserialization, CSRF, secret exposure,
+  amplified DoS, parser differentials, open redirect/incomplete fixes).
+- **Evidence bar.** A candidate only becomes a finding with a deterministic local PoC,
+  observed output, counterevidence, novelty check, calibrated severity, verifier verdict,
+  and all four gates passing.
+- **Local verification.** PoCs run against local labs you control, with network guard and
+  audit journal.
+- **Memory across runs.** Findings, card outcomes, and learnings are stored so future audits
+  can reuse what worked and avoid known dead ends.
+
+What it cannot do by itself:
+
+- **It does not replace a security engineer or a capable model.** The sweep/verifier/report
+  roles need a host coding agent CLI (or a human) to read code, form hypotheses, and write
+  PoCs. The bundled `examples/stub-agent.py` is a demo, not a real auditor.
+- **It does not prove every class automatically.** Some bugs need complex local environments,
+  protocol knowledge, or product-specific setup. If no deterministic PoC is possible, the
+  result is `NEAR-MISS`, not a finding.
+- **It does not scan the internet or submit reports.** It only works on local labs and
+  produces local handoff packages.
+
+In short: give `vidh` a real repo, a working local lab, and a capable agent/human operator,
+and it provides the workflow, memory, and safety rails needed to find and document real
+vulnerabilities responsibly.
 
 ## The workflow
 
@@ -251,6 +317,7 @@ These aren't guidelines — they're enforced in code and CI:
 | `vidh safety check` | Static safety grep-gate over the source |
 | `vidh dashboard [--json]` | Read-only workspace overview: targets, card coverage, queue, recent runs, doctor |
 | `vidh doctor` | Environment + workspace health check (git/gh, safety gate, ledger, cards, findings) |
+| `vidh learn add\|list` | Record/list learnings from exercises (fed into future agent briefs) |
 
 Step-by-step guides: [`docs/run-an-audit.md`](docs/run-an-audit.md) ·
 [`docs/agent-orchestration.md`](docs/agent-orchestration.md) ·

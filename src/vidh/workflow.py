@@ -1035,6 +1035,7 @@ def chain_add(
 
 def render_brief(root: str | Path, target: str, role: str, *, finding_id: str | None = None) -> Path:
     from .briefs import ROLE_NAMES, render_role_brief
+    from .learnings import recent_lessons_for_brief
 
     root = config.require_initialized(root)
     if role not in ROLE_NAMES:
@@ -1048,7 +1049,16 @@ def render_brief(root: str | Path, target: str, role: str, *, finding_id: str | 
     if finding_id:
         fpath = config.finding_path(paths, finding_id)
         excerpts = {f"finding:{finding_id}": fpath.read_text(encoding="utf-8")}
-    text = render_role_brief(role=role, intake=intake, plan=plan, cards=applicable, paths=paths, excerpts=excerpts)
+    learnings = recent_lessons_for_brief(root, target=paths.repo)
+    text = render_role_brief(
+        role=role,
+        intake=intake,
+        plan=plan,
+        cards=applicable,
+        paths=paths,
+        excerpts=excerpts,
+        learnings=learnings,
+    )
     if finding_id:
         text += (
             "\n## Finding under review (paths)\n"
@@ -1181,6 +1191,7 @@ def run_agent_task(
     """Run one role-scoped agent task with fresh context, budgets, run ledger, and artifacts."""
     from .agents import ROLE_GRANTS, ROLE_NAMES, AgentBudget, assert_tool_allowed
     from .briefs import render_role_brief
+    from .learnings import recent_lessons_for_brief
 
     root = config.require_initialized(root)
     if role not in ROLE_NAMES:
@@ -1209,7 +1220,16 @@ def run_agent_task(
             f"run-{run_id}",
             f"role={role} task_ref={task_ref} max_turns={budget.max_turns} max_wall_sec={budget.max_wall_sec}",
         )
-    brief = render_role_brief(role=role, intake=intake, plan=plan, cards=applicable, paths=paths, excerpts=excerpts)
+    learnings = recent_lessons_for_brief(root, target=paths.repo)
+    brief = render_role_brief(
+        role=role,
+        intake=intake,
+        plan=plan,
+        cards=applicable,
+        paths=paths,
+        excerpts=excerpts,
+        learnings=learnings,
+    )
     if finding_id:
         brief += (
             f"\n## Finding under review (paths)\n"

@@ -1,0 +1,276 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "vidh: audit data flow and learning loop",
+    "viewBox": [
+      1068,
+      800
+    ],
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "audit-flow",
+        "label": "Audit flow",
+        "focus": [
+          "repo",
+          "acquire",
+          "sweep",
+          "poc",
+          "findings",
+          "report",
+          "human"
+        ],
+        "note": "Trace how a target becomes evidence-backed findings and a local handoff package."
+      },
+      {
+        "id": "learning-loop",
+        "label": "Learning loop",
+        "focus": [
+          "signals",
+          "patterns",
+          "sweep",
+          "findings",
+          "memory"
+        ],
+        "note": "See how public signals, patterns, and recorded outcomes feed later audits."
+      }
+    ]
+  },
+  "stages": [
+    {
+      "label": "Inputs"
+    },
+    {
+      "label": "Acquisition"
+    },
+    {
+      "label": "Analysis & verify"
+    },
+    {
+      "label": "Memory"
+    },
+    {
+      "label": "Outputs"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "repo",
+      "type": "external",
+      "label": "Target repo",
+      "sublabel": "source + history",
+      "stage": 0,
+      "row": 0,
+      "tag": "scoped"
+    },
+    {
+      "id": "signals",
+      "type": "cloud",
+      "label": "Public signals",
+      "sublabel": "advisories · OSV · issues",
+      "stage": 0,
+      "row": 2,
+      "tag": "read-only"
+    },
+    {
+      "id": "acquire",
+      "type": "backend",
+      "label": "Acquire + map",
+      "sublabel": "surfaces · fixes · plan",
+      "stage": 1,
+      "row": 0,
+      "tag": "deterministic"
+    },
+    {
+      "id": "patterns",
+      "type": "messagebus",
+      "label": "Pattern cards",
+      "sublabel": "13 classes + checklists",
+      "stage": 1,
+      "row": 2,
+      "tag": "reusable"
+    },
+    {
+      "id": "sweep",
+      "type": "backend",
+      "label": "Sweep / hypotheses",
+      "sublabel": "fresh agent context",
+      "stage": 2,
+      "row": 0,
+      "tag": "judgment"
+    },
+    {
+      "id": "poc",
+      "type": "security",
+      "label": "Local PoC verify",
+      "sublabel": "lab + guard + controls",
+      "stage": 2,
+      "row": 2,
+      "tag": "local-only"
+    },
+    {
+      "id": "findings",
+      "type": "database",
+      "label": "Findings ledger",
+      "sublabel": "state · gates · evidence",
+      "stage": 3,
+      "row": 0,
+      "tag": "durable"
+    },
+    {
+      "id": "memory",
+      "type": "database",
+      "label": "Learnings memory",
+      "sublabel": "what worked / missed",
+      "stage": 3,
+      "row": 2,
+      "tag": "reused"
+    },
+    {
+      "id": "report",
+      "type": "backend",
+      "label": "Report package",
+      "sublabel": "10-section draft",
+      "stage": 4,
+      "row": 0,
+      "tag": "local"
+    },
+    {
+      "id": "human",
+      "type": "external",
+      "label": "Human handoff",
+      "sublabel": "review + private submit",
+      "stage": 4,
+      "row": 2,
+      "tag": "required"
+    }
+  ],
+  "flows": [
+    {
+      "from": "repo",
+      "to": "acquire",
+      "label": "pinned source",
+      "classification": "local clone",
+      "variant": "emphasis",
+      "route": "straight",
+      "labelDy": -30
+    },
+    {
+      "from": "signals",
+      "to": "patterns",
+      "label": "prior-art signals",
+      "classification": "read-only",
+      "variant": "dashed",
+      "route": "straight",
+      "labelDy": -30
+    },
+    {
+      "from": "acquire",
+      "to": "sweep",
+      "label": "surfaces + hypotheses",
+      "classification": "plan.json",
+      "variant": "emphasis",
+      "route": "straight",
+      "labelDy": -40
+    },
+    {
+      "from": "patterns",
+      "to": "sweep",
+      "label": "applicable cards",
+      "classification": "second pass",
+      "route": "vertical-channel",
+      "labelDx": -45,
+      "labelDy": -10
+    },
+    {
+      "from": "sweep",
+      "to": "poc",
+      "label": "candidate + sink",
+      "classification": "needs PoC",
+      "route": "vertical-channel",
+      "labelDx": 48,
+      "labelDy": -8
+    },
+    {
+      "from": "poc",
+      "to": "findings",
+      "label": "observed output",
+      "classification": "evidence",
+      "variant": "emphasis",
+      "route": "vertical-channel",
+      "labelDx": -52,
+      "labelDy": 18
+    },
+    {
+      "from": "sweep",
+      "to": "findings",
+      "label": "gated decisions",
+      "classification": "recorded",
+      "variant": "dashed",
+      "route": "straight",
+      "labelDy": -30
+    },
+    {
+      "from": "findings",
+      "to": "memory",
+      "label": "outcome + lesson",
+      "classification": "learning",
+      "route": "vertical-channel",
+      "labelDx": 45,
+      "labelDy": 10
+    },
+    {
+      "from": "memory",
+      "to": "patterns",
+      "label": "reuse next audit",
+      "classification": "feedback",
+      "variant": "dashed",
+      "route": "bottom-channel",
+      "labelDy": 30
+    },
+    {
+      "from": "findings",
+      "to": "report",
+      "label": "gated finding",
+      "classification": "all gates pass",
+      "variant": "emphasis",
+      "route": "straight"
+    },
+    {
+      "from": "report",
+      "to": "human",
+      "label": "handoff package",
+      "classification": "local only",
+      "variant": "emphasis",
+      "route": "vertical-channel",
+      "labelDx": 45
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Evidence path",
+      "items": [
+        "Every candidate needs local observed output",
+        "Gates and counterevidence are recorded"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Memory loop",
+      "items": [
+        "Outcomes become learnings",
+        "Learnings inform next pattern-driven sweep"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Safety boundary",
+      "items": [
+        "No third-party scanning",
+        "No public PoC or auto-submission"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,285 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "vidh: vulnerability-identification harness",
+    "quality_profile": "showcase",
+    "viewBox": [
+      1120,
+      620
+    ],
+    "views": [
+      {
+        "id": "audit-path",
+        "label": "Audit path",
+        "focus": [
+          "target",
+          "cli",
+          "research",
+          "agents",
+          "lab",
+          "memory",
+          "handoff"
+        ],
+        "note": "Follow one target from intake through local verification to a human handoff package."
+      },
+      {
+        "id": "knowledge-loop",
+        "label": "Knowledge loop",
+        "focus": [
+          "signals",
+          "patterns",
+          "research",
+          "agents",
+          "memory"
+        ],
+        "note": "See how public signals, patterns, and recorded findings feed the next audit."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "target",
+      "type": "external",
+      "label": "Target repo",
+      "sublabel": "source + local lab setup",
+      "pos": [
+        40,
+        250
+      ],
+      "size": [
+        150,
+        72
+      ]
+    },
+    {
+      "id": "cli",
+      "type": "frontend",
+      "label": "vidh CLI",
+      "sublabel": "intake · audit · gate",
+      "pos": [
+        230,
+        250
+      ],
+      "size": [
+        150,
+        72
+      ]
+    },
+    {
+      "id": "research",
+      "type": "backend",
+      "label": "Research engine",
+      "sublabel": "acquire code + history",
+      "pos": [
+        420,
+        250
+      ],
+      "size": [
+        150,
+        72
+      ]
+    },
+    {
+      "id": "agents",
+      "type": "backend",
+      "label": "Agent roles",
+      "sublabel": "sweep · verify · chain · report",
+      "pos": [
+        610,
+        250
+      ],
+      "size": [
+        170,
+        72
+      ]
+    },
+    {
+      "id": "lab",
+      "type": "security",
+      "label": "Local lab + guard",
+      "sublabel": "PoC under localhost-only egress",
+      "pos": [
+        820,
+        250
+      ],
+      "size": [
+        170,
+        72
+      ]
+    },
+    {
+      "id": "memory",
+      "type": "database",
+      "label": "Workspace memory",
+      "sublabel": "ledger · findings · learnings",
+      "pos": [
+        610,
+        430
+      ],
+      "size": [
+        170,
+        72
+      ]
+    },
+    {
+      "id": "handoff",
+      "type": "external",
+      "label": "Human reviewer",
+      "sublabel": "review + submit privately",
+      "pos": [
+        820,
+        430
+      ],
+      "size": [
+        170,
+        72
+      ]
+    },
+    {
+      "id": "signals",
+      "type": "cloud",
+      "label": "Public signals",
+      "sublabel": "advisories · OSV · issues",
+      "pos": [
+        420,
+        90
+      ],
+      "size": [
+        150,
+        72
+      ]
+    },
+    {
+      "id": "patterns",
+      "type": "messagebus",
+      "label": "Pattern library",
+      "sublabel": "cards + prior learnings",
+      "pos": [
+        610,
+        90
+      ],
+      "size": [
+        170,
+        72
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "target-to-cli",
+      "from": "target",
+      "to": "cli",
+      "label": "repo + scope",
+      "variant": "emphasis",
+      "labelDy": -30
+    },
+    {
+      "id": "cli-to-research",
+      "from": "cli",
+      "to": "research",
+      "label": "pinned audit",
+      "labelDy": -30
+    },
+    {
+      "id": "signals-to-research",
+      "from": "signals",
+      "to": "research",
+      "label": "read-only context",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 34
+    },
+    {
+      "id": "patterns-to-agents",
+      "from": "patterns",
+      "to": "agents",
+      "label": "hunt briefs",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 34
+    },
+    {
+      "id": "research-to-agents",
+      "from": "research",
+      "to": "agents",
+      "label": "surfaces + hypotheses",
+      "variant": "emphasis",
+      "labelDy": -30
+    },
+    {
+      "id": "agents-to-lab",
+      "from": "agents",
+      "to": "lab",
+      "label": "deterministic PoC",
+      "labelDy": -30
+    },
+    {
+      "id": "lab-to-memory",
+      "from": "lab",
+      "to": "memory",
+      "label": "observed evidence",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "via": [
+        [
+          905,
+          374
+        ],
+        [
+          695,
+          374
+        ]
+      ],
+      "labelAt": [
+        860,
+        374
+      ]
+    },
+    {
+      "id": "memory-to-agents",
+      "from": "memory",
+      "to": "agents",
+      "label": "state + learnings",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelDx": -62
+    },
+    {
+      "id": "memory-to-handoff",
+      "from": "memory",
+      "to": "handoff",
+      "label": "report package",
+      "variant": "emphasis",
+      "labelDy": -30
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Identification only",
+      "items": [
+        "Audits source and local labs",
+        "No exploit/C2/public posting"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Evidence before finding",
+      "items": [
+        "Deterministic local PoC required",
+        "Four gates + counterevidence"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Human in control",
+      "items": [
+        "Handoff is local files only",
+        "Human reviews and submits privately"
+      ]
+    }
+  ]
+}

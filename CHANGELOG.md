@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.1] — 2027-01-01
+
+### Added
+
+- **Workspace learnings memory:** `vidh learn add/list` records confirmed/false-positive/duplicate/near-miss/note lessons in global and per-target `LEARNINGS.md`; recent learnings are included in agent briefs and shown in `vidh dashboard`.
+- **Architecture & data-flow diagrams (Archify):** delivered showcase diagrams in `docs/diagrams/` and linked from README.
+- README clarified what vidh is, what it can/cannot identify, and how patterns/memory/multi-repo orchestration work.
+
 ## [1.2.0] — 2026-12-29
 
 ### Added

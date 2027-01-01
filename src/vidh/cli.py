@@ -27,6 +27,7 @@ from . import (
 from . import cards as cards_mod
 from .agents import ROLE_NAMES, AgentBudget, SubprocessBackend
 from .errors import VidhError
+from .learnings import add_learning, list_learnings
 from .safety import assert_clean, scan_tree
 from .schemas import dump_yaml, load_yaml
 
@@ -43,6 +44,7 @@ card_app = typer.Typer(help="Pattern-card library (second-pass validation).")
 brief_app = typer.Typer(help="Fresh-context role briefs for agent orchestration.")
 lab_app = typer.Typer(help="Local-lab scaffolding helpers (identities, compose starter).")
 agent_app = typer.Typer(help="Role-scoped agent tasks with budgets, ledger records, and stale handling.")
+learn_app = typer.Typer(help="Record and list learnings from exercises (workspace memory).")
 app.add_typer(intake_app, name="intake")
 app.add_typer(audit_app, name="audit")
 app.add_typer(candidate_app, name="candidate")
@@ -50,6 +52,7 @@ app.add_typer(card_app, name="card")
 app.add_typer(brief_app, name="brief")
 app.add_typer(lab_app, name="lab")
 app.add_typer(agent_app, name="agent")
+app.add_typer(learn_app, name="learn")
 
 
 def _die(exc: Exception) -> NoReturn:
@@ -940,6 +943,50 @@ def agent_grants_cmd(as_json: bool = typer.Option(False, "--json")) -> None:
             return
         for role in ROLE_NAMES:
             typer.echo(f"{role:<14} {grant_summary(role)}")
+    except (VidhError, ValidationError, OSError) as exc:
+        _die(exc)
+
+
+@learn_app.command("add")
+def learn_add_cmd(
+    ctx: typer.Context,
+    target: str | None = typer.Option(None, "--target", "-t", help="Target repo or slug (optional)."),
+    kind: str = typer.Option("note", "--kind", help="confirmed|false-positive|duplicate|near-miss|note"),
+    title: str = typer.Option(..., "--title"),
+    lesson: str = typer.Option(..., "--lesson"),
+    refs: str = typer.Option("", "--refs", help="Optional refs: finding id, GHSA, PR, card, etc."),
+) -> None:
+    """Record a learning from an exercise into workspace memory (used in future briefs)."""
+    try:
+        res = add_learning(_root(ctx), target=target, kind=kind, title=title, lesson=lesson, refs=refs)
+        typer.echo(json.dumps(res, indent=2))
+    except (VidhError, ValidationError, OSError) as exc:
+        _die(exc)
+
+
+@learn_app.command("list")
+def learn_list_cmd(
+    ctx: typer.Context,
+    target: str | None = typer.Option(None, "--target", "-t"),
+    limit: int = typer.Option(20, "--limit"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """List recent learnings (global or per-target)."""
+    try:
+        rows = list_learnings(_root(ctx), target=target, limit=limit)
+        if as_json:
+            typer.echo(json.dumps(rows, indent=2))
+            return
+        if not rows:
+            typer.echo("no learnings yet")
+            return
+        for r in rows:
+            if "raw" in r:
+                typer.echo(f"- {r['raw']}")
+            elif "scope" in r:
+                typer.echo(f"- {r['ts']} [{r['scope']}/{r['kind']}] {r['title']} — {r['lesson']}")
+            else:
+                typer.echo(f"- {r['ts']} [{r.get('kind', 'note')}] {r['title']} — {r['lesson']}")
     except (VidhError, ValidationError, OSError) as exc:
         _die(exc)
 

@@ -7,6 +7,7 @@ from pathlib import Path
 from . import config, doctor, workflow
 from .errors import VidhError
 from .findings import load_finding
+from .learnings import list_learnings
 from .ledger import connect, list_recent_agent_runs, queue_list
 
 
@@ -91,6 +92,7 @@ def build_dashboard(root: str | Path, *, recent_runs_limit: int = 10) -> dict:
     for check in doc["checks"]:
         counts[check["status"]] = counts.get(check["status"], 0) + 1
 
+    learnings = list_learnings(root, limit=5)
     totals = {
         "targets": len(targets),
         "findings": sum(t.get("findings_total", 0) for t in targets),
@@ -99,6 +101,7 @@ def build_dashboard(root: str | Path, *, recent_runs_limit: int = 10) -> dict:
         "queue_claimed": sum(1 for q in queue if q["status"] == "claimed"),
         "queue_done": sum(1 for q in queue if q["status"] == "done"),
         "agent_runs_recent": len(recent_runs),
+        "learnings_total": len(list_learnings(root, limit=9999)),
         "doctor_ok": counts.get("ok", 0),
         "doctor_warn": counts.get("warn", 0),
         "doctor_fail": counts.get("fail", 0),
@@ -112,6 +115,7 @@ def build_dashboard(root: str | Path, *, recent_runs_limit: int = 10) -> dict:
         "targets": targets,
         "queue": queue,
         "recent_agent_runs": recent_runs,
+        "learnings": learnings,
         "doctor": {"ok": doc["ok"], "counts": counts, "checks": doc["checks"]},
         "totals": totals,
     }
@@ -123,6 +127,7 @@ def format_dashboard_text(dash: dict) -> str:
         f"Workspace: {dash['root']}",
         f"Targets: {totals['targets']} · Findings: {totals['findings']} {totals['findings_by_status'] or ''}".rstrip(),
         f"Queue: queued={totals['queue_queued']} claimed={totals['queue_claimed']} done={totals['queue_done']}",
+        f"Learnings: {totals['learnings_total']}",
         f"Doctor: ok={totals['doctor_ok']} warn={totals['doctor_warn']} fail={totals['doctor_fail']}",
         "",
     ]
@@ -160,6 +165,16 @@ def format_dashboard_text(dash: dict) -> str:
                 f"  run-{r['id']} {r['repo']} {r['role']:<13} {r['status']:<10} "
                 f"exit={r.get('exit_code')} ingested={ingested} ref={r.get('task_ref')}"
             )
+        lines.append("")
+    if dash.get("learnings"):
+        lines.append("Recent learnings:")
+        for item in dash["learnings"]:
+            if "raw" in item:
+                lines.append(f"  - {item['raw']}")
+            elif "scope" in item:
+                lines.append(f"  - [{item['scope']}/{item['kind']}] {item['title']} — {item['lesson']}")
+            else:
+                lines.append(f"  - [{item.get('kind', 'note')}] {item['title']} — {item['lesson']}")
         lines.append("")
     if not dash["targets"] and not dash["queue"] and not dash["recent_agent_runs"]:
         pass

@@ -169,6 +169,8 @@ uv run vidh audit report owner/repo            # aggregate AUDIT-REPORT.md (need
 uv run vidh audit status owner/repo --json
 uv run vidh export findings --output FINDINGS.md
 uv run vidh ledger sync --online               # read-only external advisory state refresh (needs advisory_url in finding frontmatter)
+uv run vidh learn add --target owner/repo --kind confirmed --title "..." --lesson "..." --refs "FIND-..."
+uv run vidh learn list --target owner/repo
 ```
 
 To record a verified attack chain (never merges reports, end-state scored, no CVSS sum):
