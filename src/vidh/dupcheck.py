@@ -217,7 +217,7 @@ def run_dup_check(
     errors = []
     if is_placeholder(queries_text):
         errors.append("queries must be non-empty")
-    if is_placeholder(matches_text):
+    if is_placeholder(matches_text) and matches_text.strip().lower() != "none":
         errors.append("matches must be recorded (use 'none' when nothing matched)")
     if is_placeholder(assessment):
         errors.append("assessment is required")

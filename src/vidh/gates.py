@@ -144,7 +144,8 @@ def check_novelty(doc: FindingDoc) -> list[str]:
     kv = parse_kv(doc.get_section("novelty"))
     if is_placeholder(kv_get(kv, "queries run")):
         errors.append("Novelty: 'Queries run' is missing (run `vidh dup-check`)")
-    if is_placeholder(kv_get(kv, "matches found")):
+    matches = kv_get(kv, "matches found")
+    if is_placeholder(matches) and (matches or "").strip().lower() != "none":
         errors.append("Novelty: 'Matches found' is missing")
     if is_placeholder(kv_get(kv, "why not a duplicate")):
         errors.append("Novelty: duplicate/prior-art reasoning is missing")

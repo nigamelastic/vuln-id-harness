@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.4] — 2027-01-01
+
+### Fixed
+
+- Novelty check/gate now accepts the literal `"none"` for `Matches found` (end-to-end smoke-run friction).
+
 ## [1.2.3] — 2027-01-01
 
 ### Added

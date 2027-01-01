@@ -17,6 +17,28 @@ def test_dupcheck_offline_requires_results_file(tmp_path):
     _ = paths
 
 
+def test_dupcheck_allows_none_matches_string(tmp_path):
+    from vidh import config
+    from vidh.findings import load_finding
+    from vidh.gates import check_novelty
+
+    root = tmp_path / "ws"
+    config.init_workspace(root)
+    support.start_audit(root)
+    fid = support.new_candidate(root)
+    path = root / "workspaces" / "widget" / "findings" / f"{fid}.md"
+    doc = load_finding(path)
+    doc.set_section(
+        "Novelty / duplicate check — METHODOLOGY § gate",
+        "- Queries run: repo:acme/widget foo\n"
+        "- Matches found: none\n"
+        "- Why not a duplicate / or why it is a bypass: no match\n"
+        "- Checked at: 2027-01-01",
+    )
+    doc.meta.novelty_checked_at = "2027-01-01"
+    assert check_novelty(doc) == []
+
+
 def test_dupcheck_records_section_and_timestamp(tmp_path):
     root = tmp_path / "ws"
     paths = support.start_audit(root)
