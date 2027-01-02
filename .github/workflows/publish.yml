@@ -15,7 +15,7 @@ jobs:
       url: https://pypi.org/p/vidh
     steps:
       - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
       - run: uv sync --dev
       - run: make test
       - run: uv run vidh safety check
