@@ -679,12 +679,13 @@ def export_cmd(
     what: str = typer.Argument(..., help="findings"),
     target: str | None = typer.Option(None, "--target"),
     output: str | None = typer.Option(None, "--output"),
+    include_learnings: bool = typer.Option(True, "--learnings/--no-learnings", help="Include learnings section."),
 ) -> None:
-    """Export a FINDINGS.md-compatible markdown table."""
+    """Export a FINDINGS.md-compatible markdown table (optionally with learnings)."""
     try:
         if what != "findings":
             raise VidhError("usage: vidh export findings [--target T] [--output FILE]")
-        text = report.export_findings_markdown(_root(ctx), target)
+        text = report.export_findings_markdown(_root(ctx), target, include_learnings=include_learnings)
         if output:
             Path(output).write_text(text, encoding="utf-8")
             typer.echo(output)

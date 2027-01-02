@@ -6,6 +6,18 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.2.5] — 2027-01-02
+
+### Added
+
+- `vidh export findings` includes a Learnings section by default (`--no-learnings` to omit).
+- Dependabot config and CODEOWNERS.
+- `make smoke` / `scripts/smoke_e2e.sh` end-to-end local smoke flow.
+
+### Fixed
+
+- `export_findings_markdown` test made stable with auto-recorded learnings.
+
 ## [1.2.4] — 2027-01-01
 
 ### Fixed

@@ -367,8 +367,10 @@ def make_handoff(root: str | Path, target: str, finding_id: str | None = None) -
     return results
 
 
-def export_findings_markdown(root: str | Path, target: str | None = None) -> str:
+def export_findings_markdown(root: str | Path, target: str | None = None, *, include_learnings: bool = True) -> str:
     """FINDINGS.md-compatible table export across targets (or one target)."""
+    from .learnings import list_learnings
+
     root = config.require_initialized(root)
     if target:
         entries = [config.resolve_target(root, target)]
@@ -396,4 +398,19 @@ def export_findings_markdown(root: str | Path, target: str | None = None) -> str
                 f"| {d.meta.id} | {paths.repo} | {one_line(d.title)} | {d.meta.cls} | {d.meta.cvss or '—'} | "
                 f"{d.meta.status} | {gate_str} | {report_rel} |"
             )
+    if include_learnings:
+        learnings = list_learnings(root, target=target, limit=200)
+        if learnings:
+            lines += ["", "## Learnings", ""]
+            for item in learnings:
+                if "raw" in item:
+                    lines.append(f"- {item['raw']}")
+                elif "scope" in item:
+                    lines.append(f"- {item['ts']} [{item['scope']}/{item['kind']}] {item['title']} — {item['lesson']}")
+                else:
+                    ts = item.get("ts", "")
+                    kind = item.get("kind", "note")
+                    title = item.get("title", "")
+                    lesson = item.get("lesson", "")
+                    lines.append(f"- {ts} [{kind}] {title} — {lesson}")
     return "\n".join(lines) + "\n"

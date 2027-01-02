@@ -150,13 +150,15 @@ def test_handoff_rejects_non_finding_id(tmp_path):
 def test_export_findings_markdown(tmp_path):
     root = tmp_path / "ws"
     fid, paths = support.make_finding(root)
-    md = report.export_findings_markdown(root)
+    md = report.export_findings_markdown(root, include_learnings=False)
     assert "| ID | Target | Finding | Class | CVSS | Status |" in md
     assert fid in md
     assert "acme/widget" in md
     assert "FINDING" in md
-    single = report.export_findings_markdown(root, support.REPO)
+    single = report.export_findings_markdown(root, support.REPO, include_learnings=False)
     assert single == md
+    with_learnings = report.export_findings_markdown(root, include_learnings=True)
+    assert "## Learnings" in with_learnings
 
 
 def test_audit_status_reflects_finding(tmp_path):

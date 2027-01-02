@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vidh"
-version = "1.2.4"
+version = "1.2.5"
 description = "Autonomous vulnerability-identification harness for open-source targets (identification-only, disclosure-safe)"
 readme = "README.md"
 requires-python = ">=3.11"
